@@ -24,7 +24,7 @@ coverage==7.16.2
 cryptography==50.0.2
 durationpy==0.11
 fastapi==0.165.0
-filelock==4.2.4
+filelock==4.3.0
 flatbuffers==25.12.19
 frozenlist==1.8.0
 fsspec==2026.9.0
