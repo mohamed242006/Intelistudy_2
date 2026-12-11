@@ -3,12 +3,12 @@
 Next.js 15 (App Router), TypeScript (strict), Tailwind CSS v4, TanStack Query, React Hook Form, Zod.
 Visual source of truth: [`../docs/figma_ui_context.md`](../docs/figma_ui_context.md). Plan and gates:
 [`../docs/FRONTEND_IMPLEMENTATION_PLAN.md`](../docs/FRONTEND_IMPLEMENTATION_PLAN.md), [`../docs/F0A_GATE.md`](../docs/F0A_GATE.md),
-[`../docs/F0B_GATE.md`](../docs/F0B_GATE.md), [`../docs/F1_GATE.md`](../docs/F1_GATE.md), [`../docs/F2_GATE.md`](../docs/F2_GATE.md).
+[`../docs/F0B_GATE.md`](../docs/F0B_GATE.md), [`../docs/F1_GATE.md`](../docs/F1_GATE.md).
 
-**Status:** F0-A (foundations, Sign in, Sign up, session, route protection) and F0-B (Dashboard, courses, Course
-Workspace, uploads with processing status, retry, download and deletion), F1 (grounded summaries and chat with
-cited sources) and F2 (quiz generation, attempts, results and review). Sprint 3: the mastery dashboard and the
-personalized practice panel (generation switched off until team decision T-7 is accepted).
+**Status (simplified edition):** F0-A (foundations, Sign in, Sign up, session, route protection), F0-B (Dashboard,
+courses, Course Workspace, uploads with processing status, retry, download and deletion) and F1 (grounded summaries
+and chat with cited sources). The quiz, attempt, review, mastery and personalized-practice screens of the full
+edition (F2, Sprint 3) were removed, with their routes, components, hooks, API types and tests.
 
 | Route | Screen |
 |---|---|
@@ -18,11 +18,9 @@ personalized practice panel (generation switched off until team decision T-7 is 
 | `/courses/[courseId]/upload` | Upload flow |
 | `/courses/[courseId]/documents/[documentId]/summary` | Summary (`?source=n` opens a citation) |
 | `/courses/[courseId]/chat` | Chat (`?c=` selects a conversation) |
-| `/courses/[courseId]/quizzes` | Course quizzes and the generation form (`?document=` preselects a file) |
-| `/courses/[courseId]/mastery` | Mastery dashboard and personalized practice (Sprint 3) |
-| `/quizzes/[quizId]` | Quiz status, Start or Continue, attempt history |
-| `/quizzes/[quizId]/attempts/[attemptId]` | Taking a quiz |
-| `/attempts/[attemptId]/review` | Results and review |
+| `/courses/[courseId]/summaries` | Summaries of the course, and a summary of selected files (`?document=` preselects a file) |
+| `/summaries/[summaryId]` | A combined summary of several files |
+| `/settings` | Account settings |
 
 ## Run
 
@@ -71,7 +69,7 @@ The end-to-end suite starts a throwaway backend with `scripts/e2e-backend.sh`:
 - no LLM provider;
 - the processing worker on (since F0-B), so uploads reach real terminal states with the real embedding model (loaded
   offline from the local cache; `E2E_HF_OFFLINE=0` allows a first download);
-- a **deterministic test provider** (`tests/e2e/fixtures/stub_llm.py`, F1; quizzes since F2) through the backend's
+- a **deterministic test provider** (`tests/e2e/fixtures/stub_llm.py`, F1: chat answers and summaries) through the backend's
   `local` provider slot:
   no key, no real model, no network. Retrieval, grounding, citation validation and answer states are the backend's
   real code;
@@ -103,7 +101,7 @@ It uses the repository's `.venv` Python when present; set `E2E_PYTHON` to choose
   only the status spinner keeps turning. Playwright runs with reduced motion so the accessibility checks see final
   frames.
 
-## Adding materials, summaries and quizzes from several files
+## Adding materials and summaries from several files
 
 - **Add materials.** Choosing or dropping files only stages them; every check (type, size, signature) runs right
   away. "Add this file" / "Add these files" submits the staged files, which upload one at a time. When the backend has
@@ -113,36 +111,12 @@ It uses the repository's `.venv` Python when present; set `E2E_PYTHON` to choose
   with uploaded files". Leaving with staged or uploading files asks first: a dialog for links inside the app, the
   browser prompt for reloads. The browser's Back button is not intercepted.
 - **File selection.** `features/documents/components/DocumentPicker.tsx` (logic in `features/documents/selection.ts`)
-  is the one selector for Summary and Quiz. Only ready files can be selected, at most 20.
+  is the selector for summaries. Only ready files can be selected, at most 20.
 - **Summaries.** `/courses/{id}/summaries` creates a summary: one file uses that file's own summary
   (`POST /documents/{id}/summary`, unchanged); two or more create one combined summary
   (`POST /courses/{id}/summaries` with `{"document_ids": [...]}`), shown at `/summaries/{id}` with sections grouped
   by file.
-- **Quizzes.** `POST /courses/{id}/quizzes` always sends the explicit `document_ids`. `?document=<id>` still
-  preselects a file on both pages.
-
-## Mastery and personalized practice (Sprint 3)
-
-The code is in `features/mastery/`. The specification is in
-[`../docs/MASTERY_MODEL.md`](../docs/MASTERY_MODEL.md), sections 6, 7, 13 and 14.
-
-**Numbers on screen.** Every number comes from `GET /courses/{id}/mastery`, `GET /courses/{id}/mastery/topics/{id}`
-or `GET /courses/{id}/practice/plan`.
-- The client picks the state and the order of topics (`model.ts`), but computes no score, confidence or allocation.
-- A topic without enough evidence shows "n of 3 different questions" and no score.
-- With one data point there is no chart or percentage.
-- Coverage ("2 of 9 topics measured") is a separate tile from the course score.
-
-**Generate button.** Personalized practice shows a generate button only when the plan says `enabled` and
-`eligible`. While `personalized_practice_enabled` is off (T-7 Proposed), the page shows the backend's preview plan,
-"Preview only", and a link to a normal quiz.
-
-**Freshness.** Mastery queries share the key family `["mastery"]`, invalidated by every submit.
-
-**Tests:**
-- `tests/unit/s3-mastery.test.tsx`;
-- `tests/e2e/mastery.spec.ts`: E2E runs with the switch off, at 360, 768, 1366 and 1920 px, with reduced motion and
-  an ownership check. Set `E2E_SCREENSHOT_DIR` to save screenshots.
+- `?document=<id>` preselects a file on the summaries page.
 
 ## Generated files
 
@@ -157,7 +131,7 @@ Tests fail when either drifts from its source.
 
 - **Back navigation:** every page with a `Breadcrumb` shows "Back to <parent>" above it. The target is the last
   linked crumb (the logical parent), never browser history, so it works after a reload or from a bookmark.
-  `back={false}` leaves it out. The quiz-taking and review screens keep their own "Exit quiz".
+  `back={false}` leaves it out.
 - **Tokens:** access tokens live in memory only; never in web storage or URLs.
 - **Model output:** server and model text is rendered as text, never as HTML (`dangerouslySetInnerHTML` is banned
   by lint and a test; F-M4-03 — Frontend Rendering Safety).

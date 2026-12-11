@@ -3,7 +3,7 @@
 Finding F-M3-05: M3 summed the tokens of stored messages, so deleting a conversation refunded its usage. Usage is now
 recorded per provider call in ``llm_usage``, a table linked only to the user, and committed as soon as the call
 returns -- before anything else in the request can fail or be rolled back. Deleting conversations, messages,
-summaries, quizzes, documents or courses never changes it. Chat, summaries and quizzes share one budget.
+summaries, documents or courses never changes it. Chat and summaries share one budget.
 """
 
 from __future__ import annotations
@@ -85,7 +85,7 @@ class MeteredLLM:
     """Wraps a provider: every successful call is written to the ledger before its reply is used.
 
     With ``check_each_call`` the budget is re-checked before every call, so a multi-call generation (map-reduce
-    summaries, quiz top-ups) stops as soon as the budget is spent (G4-BUD-03)."""
+    summaries) stops as soon as the budget is spent (G4-BUD-03)."""
 
     def __init__(self, inner: Any, ledger: UsageLedger, session: Session, user_id: str, feature: UsageFeature,
                  *, check_each_call: bool = False, deadline: float | None = None) -> None:

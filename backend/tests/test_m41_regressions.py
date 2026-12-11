@@ -1,146 +1,35 @@
 """M4.1 regressions from the manual DeepSeek run on a real journal PDF (docs/project_context.md, M4.1).
 
-F-M4-06: the PDF's font maps its hyphenation glyph to a soft hyphen (U+00AD), so the extracted text keeps every
-line-end word split ("adher\\u00ad\\nence"). A model quoting the word as printed ("adherence") failed the verbatim
-evidence check: 10 of 22 generated questions were dropped for it. The SOURCE strings below are verbatim extractions
-from that PDF (an open-access article); the quotes are the ones DeepSeek returned.
-
 F-M4-05: the sentence splitter broke "the U.S. (26.8%)" and "Syst Rev. 2021;10(1):89" in two; grounding removed the
-first half and kept an orphaned fragment that was shown to the student.
+first half and kept an orphaned fragment that was shown to the student. The SOURCE string below is a verbatim
+extraction from that PDF (an open-access article).
+
+(The F-M4-06 quiz-evidence regressions were removed with quiz generation in the simplified edition.)
 """
 
 from __future__ import annotations
 
 import unittest
-from typing import Any
 
 from ai.answering import citations
 from ai.answering.llm import ScriptedLLM
 from ai.answering.models import ContextBundle
-from backend.app.services import quizgen, summaries
+from backend.app.services import summaries
 from backend.app.services.sources import Section
 
 SHY = "­"
 
-# Verbatim extracted text (page 7 and page 5 of the run's PDF), including its soft-hyphen and bare line breaks.
-SOURCE_ADHERENCE = (
-    "guidelines illustrated in a bar chart. The overall mean\nadherence across all studies was 34.07% (SD: 11.15).\n"
-    f"Studies using conventional statistical models had a higher\nmean adherence to TRIPOD (38.11%, SD:10.39) com{SHY}\n"
-    "pared to studies employing machine learning approaches,\nwhich showed lower adherence to TRIPOD + AI (28.37%,\n"
-    "SD: 8.91; p = 0.0012)."
-)
+# Verbatim extracted text (page 5 of the run's PDF), including its soft-hyphen and bare line breaks.
 SOURCE_MODELS = (
     f"Most models (71.8%) were based on sin{SHY}\ngle-country data, with China (50.7%) and the U.S. (26.8%)\n"
     f"being the most common sources The models predomi{SHY}\nnantly focused on hospitalized patients (87.3%) with con{SHY}\n"
     "firmed COVID-19 (94.4%)."
 )
 
-# (source excerpt as extracted, the quote the model returned) - one per evidence drop observed in the run.
-OBSERVED = [
-    (f"Framework (OSF), accessi{SHY}\nble at https://osf.io/kg9yw.", "Framework (OSF), accessible at https://osf.io/kg9yw."),
-    (f"Reviews, and Epis{SHY}\ntemonikos (epistemonikos.org), covering", "Reviews, and Epistemonikos (epistemonikos.org)"),
-    (f"poor with average adher{SHY}\nence being below 35%.", "poor with average adherence being below 35%."),
-    (f"multivariable predic{SHY}\ntion model for Individual", "multivariable prediction model for Individual"),
-    (f"traditional regres{SHY}\nsion techniques (e.g., logistic", "traditional regression techniques (e.g., logistic"),
-    (f"failing to report on perfor{SHY}\nmance variability", "failing to report on performance variability"),
-    (f"substantially better in TRI{SHY}\nPOD studies (90.3%)", "substantially better in TRIPOD studies (90.3%)"),
-    (f"meeting TRIPOD mini{SHY}\nmums and a mere 4.6%", f"meeting TRIPOD mini{SHY}mums and a mere 4.6%"),
-    (f"journals that explicitly rec{SHY}\nommended TRIPOD, and", f"journals that explicitly rec{SHY}ommended TRIPOD, and"),
-    ("the integration of TRIP\nOD + AI, which addresses", f"the integration of TRIP{SHY}OD + AI, which addresses"),
-]
-
 
 def section(text: str, key: str = "d1:p7", page: int = 7, heading: str = "Results") -> Section:
     return Section(key=key, document_id="d1", file_name="paper.pdf", citation_label=f"p. {page}", page=page, slide=None,
                    heading=heading, text=text, tokens=len(text) // 4)
-
-
-def mcq(evidence: str, options: list[str], correct: int = 0) -> dict[str, Any]:
-    return {"type": "mcq", "stem": "What does the review report about adherence?", "options": options,
-            "correct_index": correct, "rationales": [], "sources": ["S1"], "evidence": evidence,
-            "topic": "Adherence", "difficulty": "medium", "cognitive_level": "remember"}
-
-
-def tf(evidence: str, stem: str) -> dict[str, Any]:
-    return {"type": "true_false", "stem": stem, "answer": True, "rationale": "Stated.", "sources": ["S1"],
-            "evidence": evidence, "topic": "Adherence", "difficulty": "easy", "cognitive_level": "remember"}
-
-
-OPTIONS = ["higher mean adherence to TRIPOD", "a lower response rate in clinics", "no difference between registries",
-           "an increase in sample sizes"]
-QUOTE = ("Studies using conventional statistical models had a higher mean adherence to TRIPOD (38.11%, SD:10.39) "
-         "compared to studies employing machine learning approaches")
-
-
-class EvidenceAcrossLineBreakSplitsTest(unittest.TestCase):
-    """F-M4-06: a quote that rejoins a word the PDF split at a line end still counts as copied."""
-
-    def check(self, item: dict[str, Any], text: str = SOURCE_ADHERENCE) -> str:
-        candidate, reason = quizgen.validate(item, {"S1": section(text)}, ("mcq", "true_false"))
-        return "ok" if candidate is not None else reason
-
-    def test_quote_rejoining_a_soft_hyphen_split_is_accepted(self) -> None:
-        self.assertEqual(self.check(mcq(QUOTE, OPTIONS)), "ok")
-
-    def test_every_split_observed_in_the_run_is_accepted(self) -> None:
-        for text, quote in OBSERVED:
-            with self.subTest(quote=quote):
-                self.assertTrue(quizgen._quoted(quote, text))
-
-    def test_bare_line_break_splits_are_accepted(self) -> None:
-        for text, quote in [("the meth\nodology of the review", "the methodology of the review"),
-                            ("the inclu\nsion criteria were", "the inclusion criteria were"),
-                            ("all compo\nnents were present", "all components were present")]:
-            with self.subTest(quote=quote):
-                self.assertTrue(quizgen._quoted(quote, text))
-
-    def test_an_ordinary_line_break_between_words_still_matches_as_a_space(self) -> None:
-        self.assertTrue(quizgen._quoted("The overall mean adherence across all studies", SOURCE_ADHERENCE))
-
-    def test_soft_hyphens_are_removed_from_stored_model_text(self) -> None:
-        candidate, _ = quizgen.validate(mcq(f"higher mean adher{SHY}ence to TRIPOD (38.11%", OPTIONS),
-                                        {"S1": section(SOURCE_ADHERENCE)}, ("mcq",))
-        assert candidate is not None
-        self.assertNotIn(SHY, candidate.evidence)
-        self.assertIn("adherence", candidate.evidence)
-
-
-class EvidenceStaysStrictTest(unittest.TestCase):
-    """The repair adds exactly one freedom (a split word may be read whole); nothing else is relaxed."""
-
-    def test_invented_or_altered_quotes_are_rejected(self) -> None:
-        for quote in ["The overall mean adherence across all studies was 43.07%",  # changed number
-                      "Studies using conventional models had a higher mean adherence",  # word left out
-                      "lower adherence to TRIPOD + AI (28.37%, SD: 8.91; p = 0.001)",  # truncated number
-                      "studies employing deep learning approaches"]:  # changed word
-            with self.subTest(quote=quote):
-                self.assertFalse(quizgen._quoted(quote, SOURCE_ADHERENCE))
-
-    def test_words_cannot_be_joined_where_the_source_has_a_space(self) -> None:
-        self.assertFalse(quizgen._quoted("theoverall mean adherence", SOURCE_ADHERENCE))
-
-    def test_a_split_word_cannot_be_read_as_two_words(self) -> None:
-        self.assertFalse(quizgen._quoted("TRIPOD (38.11%, SD:10.39) com pared to studies", SOURCE_ADHERENCE))
-        self.assertFalse(quizgen._quoted("techniques use pre sent data", f"techniques use pre{SHY}\nsent data"))
-
-    def test_text_cannot_be_skipped_at_a_line_break(self) -> None:
-        self.assertFalse(quizgen._quoted("the methology of the review", "the meth\nodology of the review"))
-        self.assertFalse(quizgen._quoted("higher adherence to TRIPOD", SOURCE_ADHERENCE))
-
-    def test_a_quote_must_come_from_one_cited_source(self) -> None:
-        candidate, reason = quizgen.validate(mcq(QUOTE, OPTIONS), {"S1": section(SOURCE_MODELS)}, ("mcq",))
-        self.assertIsNone(candidate)
-        self.assertEqual(reason, "evidence")
-
-    def test_answer_checks_still_apply_after_a_rejoined_quote(self) -> None:
-        unsupported = ["a decline in registrations", *OPTIONS[1:]]
-        self.assertEqual(quizgen.validate(mcq(QUOTE, unsupported), {"S1": section(SOURCE_ADHERENCE)}, ("mcq",))[1],
-                         "unsupported_answer")
-        doubled = [OPTIONS[0], "machine learning approaches", *OPTIONS[2:]]
-        self.assertEqual(quizgen.validate(mcq(QUOTE, doubled), {"S1": section(SOURCE_ADHERENCE)}, ("mcq",))[1],
-                         "second_correct_option")
-        self.assertEqual(quizgen.validate(tf(QUOTE, "Ethics boards approved every registry protocol."),
-                                          {"S1": section(SOURCE_ADHERENCE)}, ("true_false",))[1], "unsupported_answer")
 
 
 class AbbreviationSplittingTest(unittest.TestCase):

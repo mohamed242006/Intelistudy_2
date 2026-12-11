@@ -1,4 +1,4 @@
-"""Scoped source loading for summaries and quizzes (contract RET-09, RET-05, RET-06; M4 gate G4-SIS-04/08, QIS-04).
+"""Scoped source loading for summaries (contract RET-09, RET-05, RET-06; M4 gate G4-SIS-04/08, QIS-04).
 
 Generation reads whole sections (parent chunks), not search hits. The only path: an owned, **ready** document row ->
 its parent keys -> ``parent_store.get_many(keys, user_id, course_id)``. Every parent is then checked against the

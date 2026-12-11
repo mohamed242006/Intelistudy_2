@@ -1,5 +1,7 @@
 # F1 Gate: Grounded Summary and Grounded Chat
 
+> **Simplified edition (2026-12-11).** This repository now keeps only *Ask your materials* (grounded chat with citations) and *Summaries*, with the accounts, courses, upload, processing and indexing they need. Quiz generation and taking, attempts and grading, topics, mastery and personalized practice were removed (code, routes, screens, tests; tables dropped by migration `0012_remove_quiz_mastery`). This document is kept as a record: where it describes those features, it describes the original full edition. Current state: [`README.md`](../README.md).
+
 **Scope:** milestone F1 of [`FRONTEND_IMPLEMENTATION_PLAN.md`](FRONTEND_IMPLEMENTATION_PLAN.md):
 - the Summary page (retrieve, generate, regenerate, lifecycle, sections, citations);
 - the source panel, with a provisional bottom sheet on narrow screens;

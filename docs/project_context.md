@@ -1,5 +1,7 @@
 # IntelliStudy - Project Context (single source of truth)
 
+> **Simplified edition (2026-12-11).** This repository now keeps only *Ask your materials* (grounded chat with citations) and *Summaries*, with the accounts, courses, upload, processing and indexing they need. Quiz generation and taking, attempts and grading, topics, mastery and personalized practice were removed (code, routes, screens, tests; tables dropped by migration `0012_remove_quiz_mastery`). This document is kept as a record: where it describes those features, it describes the original full edition. Current state: [`README.md`](../README.md).
+
 **IntelliStudy: AI-Powered Lecture Summarization and Adaptive Exam Generation System using Retrieval-Augmented Generation (RAG)**
 Graduation project, Computer Engineering, Ain Shams University, team of four.
 
@@ -47,7 +49,7 @@ Market analysis (ChatGPT, NotebookLM, Quizlet AI, Khanmigo, Studocu AI, CourseHe
 baseline features; grounded citations plus adaptive learning are the differentiators.
 
 *Scope note (2026-11-28):* this is the original proposal. Team decision T-6 (2026-11-24) excludes adaptive exams. A
-proposed amendment, [`TEAM_DECISION_T-7.md`](TEAM_DECISION_T-7.md), would allow formative personalized practice
+proposed amendment, `TEAM_DECISION_T-7.md` (removed in the simplified edition), would allow formative personalized practice
 quizzes instead. Mastery, weak topics and audio are not built yet; their status is in the
 [`README.md` roadmap](../README.md#roadmap).
 
@@ -505,7 +507,7 @@ Platform
 24. Adaptive learning engine, weak-topic detection, mastery estimation (now Sprint 2, mastery data model, and Sprint 3,
     adaptive learning UX, in the [`README.md` roadmap](../README.md#roadmap); not started)
 25. Personalized exam generation, study recommendations (Sprint 3: personalized *practice* quizzes only, per the
-    proposed T-6 amendment [`TEAM_DECISION_T-7.md`](TEAM_DECISION_T-7.md); adaptive high-stakes exams stay excluded)
+    proposed T-6 amendment `TEAM_DECISION_T-7.md` (removed in the simplified edition); adaptive high-stakes exams stay excluded)
 26. FastAPI backend (upload, jobs, auth) + PostgreSQL (backend done in M0-M5 on SQLite; PostgreSQL is an open R1 decision)
 27. React frontend (Next.js; F0-F2 built)
 28. Docker/CI, upload limits, observability

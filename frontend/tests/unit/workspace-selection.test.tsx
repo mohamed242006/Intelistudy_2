@@ -3,7 +3,6 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { sendMessage } from "@/features/chat/api";
 import { clearHandoffs, handOff, takeHandoff } from "@/features/documents/handoff";
-import { QuizListPage } from "@/features/quiz/components/QuizListPage";
 import { SummaryPage } from "@/features/summary/components/SummaryPage";
 import { Workspace } from "@/features/workspace/components/Workspace";
 import { tokenStore } from "@/lib/auth/token-store";
@@ -47,7 +46,6 @@ function backend(docs: DocumentOut[] = DOCS) {
     .on(`GET /courses/${COURSE_ID}`, () => json(200, course()))
     .on(`GET /courses/${COURSE_ID}/documents`, () => json(200, page(docs, 100)))
     .on(`GET /courses/${COURSE_ID}/summaries`, () => json(200, page([])))
-    .on(`GET /courses/${COURSE_ID}/quizzes`, () => json(200, page([])))
     .match(/^GET \/documents\/[0-9a-f-]{36}\/summary$/, () => problem(404, "not_found"));
 }
 const open = (search = "") => renderPage(<Workspace courseId={COURSE_ID} />, { shell: "rail", path: `/courses/${COURSE_ID}`, search });
@@ -129,17 +127,17 @@ describe("WS-SEL multi-file selection in the Course Workspace", () => {
     expect(b.calls.filter((c) => c.method === "POST").map((c) => c.path)).toContain(`/documents/${C.id}/summary`);
   });
 
-  it("WS-SEL-06 Create quiz hands the checked files to the Quiz page, which starts with them selected", async () => {
+  it("WS-SEL-06 the selection offers only summaries and questions: no quiz or mastery action (simplified edition)", async () => {
     backend();
     open();
     await screen.findByRole("heading", { level: 1, name: "Queueing Theory" });
     await user().click(box(A.file_name));
     await user().click(box(C.file_name));
-    await user().click(within(await screen.findByTestId("selection-card")).getByRole("button", { name: "Create quiz" }));
-    expect(nav.push).toHaveBeenCalledWith(`/courses/${COURSE_ID}/quizzes?from=workspace`);
-    expect(takeHandoff(COURSE_ID, "quiz")).toEqual([A.id, C.id]);
-    renderPage(<QuizListPage courseId={COURSE_ID} />, { shell: "rail", path: `/courses/${COURSE_ID}/quizzes`, search: "from=workspace" });
-    expect(await screen.findByRole("button", { name: "Create quiz from 2 files" })).toBeEnabled();
+    const card = await screen.findByTestId("selection-card");
+    expect(within(card).queryByRole("button", { name: /quiz/i })).toBeNull();
+    expect(screen.queryByRole("link", { name: /quiz|mastery/i })).toBeNull();
+    expect(screen.queryByRole("button", { name: /quiz|mastery/i })).toBeNull();
+    expect(document.body.textContent).not.toMatch(/quiz|mastery/i);
   });
 
   it("WS-SEL-07 Ask selected materials hands the files to the chat, which sends them as document_ids", async () => {
@@ -166,7 +164,7 @@ describe("WS-SEL multi-file selection in the Course Workspace", () => {
     await user().keyboard(" ");
     expect(box(A.file_name)).toBeChecked();
     const card = await screen.findByTestId("selection-card");
-    for (const name of ["Create summary", "Create quiz", "Ask selected materials", "Clear selection"]) {
+    for (const name of ["Create summary", "Ask selected materials", "Clear selection"]) {
       expect(within(card).getByRole("button", { name })).toBeEnabled();
     }
   });
@@ -174,11 +172,11 @@ describe("WS-SEL multi-file selection in the Course Workspace", () => {
   it("WS-SEL-09 the hand-off is per course, de-duplicated, expires, and is cleared on sign-out", () => {
     vi.useFakeTimers();
     try {
-      handOff("course-a", "quiz", ["11111111-1111-4111-8111-000000000001", "11111111-1111-4111-8111-000000000001"]);
-      expect(takeHandoff("course-a", "quiz")).toHaveLength(1);
-      expect(takeHandoff("course-b", "quiz")).toEqual([]);
+      handOff("course-a", "chat", ["11111111-1111-4111-8111-000000000001", "11111111-1111-4111-8111-000000000001"]);
+      expect(takeHandoff("course-a", "chat")).toHaveLength(1);
+      expect(takeHandoff("course-b", "chat")).toEqual([]);
       vi.advanceTimersByTime(11 * 60 * 1000);
-      expect(takeHandoff("course-a", "quiz")).toEqual([]);
+      expect(takeHandoff("course-a", "chat")).toEqual([]);
       handOff("course-a", "chat", ["x"]);
       clearHandoffs();
       expect(takeHandoff("course-a", "chat")).toEqual([]);

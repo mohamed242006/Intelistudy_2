@@ -246,7 +246,7 @@ def purge(session: Session, ai: AIContainer, storage: FileStorage, document: Doc
     owner_id, document_id = document.owner_id, document.id
     ai.remove_document(document_id)
     storage.delete_document(owner_id, document_id)
-    on_document_purged(session, document)  # summaries and quizzes (M4 gate T-1..T-3)
+    on_document_purged(session, document)  # summaries and combined summaries (M4 gate T-1)
     session.delete(document)
     session.commit()
     logger.info("document %s purged", document_id)

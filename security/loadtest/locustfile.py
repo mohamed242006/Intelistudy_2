@@ -12,8 +12,8 @@ LOAD_THINK     multiplier for think time (default 1; 0 = no think time, for stre
 
 Flows added by the pre-Sprint-4 performance sprint (docs/PERFORMANCE_AND_CAPACITY.md):
   "student"  B: a typical student's reads, every request named "<class>: METHOD path" (read-cheap, read-db)
-  "active"   C: quiz-status polling at the frontend's 2 s, periodic attempt + answers + submit (within attempt limits),
-             mastery refresh after a submit, and a chat question now and then (mocked provider)
+  "active"   C: summary-status polling at the frontend's 2 s, a combined summary read now and then, and a chat
+             question now and then (mocked provider)
 
 Run: locust -f security/loadtest/locustfile.py --headless --host http://127.0.0.1:3200 (the host is checked against
 the plan).
@@ -166,12 +166,8 @@ class ReadUser(Account):
         self.get(f"/api/v1/documents/{self.account['document']}/summary", "GET /documents/{id}/summary")
 
     @task(2)
-    def quiz(self) -> None:
-        self.get(f"/api/v1/quizzes/{self.account['quiz']}", "GET /quizzes/{id}")
-
-    @task(2)
-    def review(self) -> None:
-        self.get(f"/api/v1/attempts/{self.account['attempt']}/results", "GET /attempts/{id}/results")
+    def combined(self) -> None:
+        self.get(f"/api/v1/courses/{self.account['course']}/summaries", "GET /courses/{id}/summaries")
 
     @task(1)
     def me(self) -> None:
@@ -235,7 +231,7 @@ def think(low: float, high: float) -> Any:
 
 
 class StudentUser(Account):
-    """B: what a student's browser reads across the workspace, quizzes, mastery and chat history. No provider call."""
+    """B: what a student's browser reads across the workspace, summaries and chat history. No provider call."""
 
     wait_time = think(0.5, 2.0)
     weight = 1 if os.environ.get("LOAD_FLOW") == "student" else 0
@@ -257,28 +253,9 @@ class StudentUser(Account):
         self.get(f"/api/v1/documents/{self.account['document']}/summary", "read-db: GET /documents/{id}/summary")
 
     @task(2)
-    def quizzes(self) -> None:
-        self.get(f"/api/v1/courses/{self.account['course']}/quizzes?limit=50", "read-db: GET /courses/{id}/quizzes")
-
-    @task(2)
-    def quiz(self) -> None:
-        self.get(f"/api/v1/quizzes/{self.account['quiz']}", "read-db: GET /quizzes/{id}")
-
-    @task(1)
-    def review(self) -> None:
-        self.get(f"/api/v1/attempts/{self.account['attempt']}/results", "read-db: GET /attempts/{id}/results")
-
-    @task(2)
-    def mastery(self) -> None:
-        self.get(f"/api/v1/courses/{self.account['course']}/mastery", "read-db: GET /courses/{id}/mastery")
-
-    @task(1)
-    def topics(self) -> None:
-        self.get(f"/api/v1/courses/{self.account['course']}/topics", "read-db: GET /courses/{id}/topics")
-
-    @task(1)
-    def plan(self) -> None:
-        self.get(f"/api/v1/courses/{self.account['course']}/practice/plan", "read-db: GET /practice/plan")
+    def combined(self) -> None:
+        self.get(f"/api/v1/courses/{self.account['course']}/summaries?limit=50",
+                 "read-db: GET /courses/{id}/summaries")
 
     @task(1)
     def conversations(self) -> None:
@@ -287,14 +264,13 @@ class StudentUser(Account):
 
 
 class ActiveUser(Account):
-    """C: polling, a quiz taken and submitted now and then, mastery refresh, and an occasional chat question."""
+    """C: summary-status polling, combined-summary reads, and an occasional chat question."""
 
     wait_time = think(1.0, 3.0)
     weight = 1 if os.environ.get("LOAD_FLOW") == "active" else 0
 
     def on_start(self) -> None:
         super().on_start()
-        self.last_attempt = time.monotonic() - 60 * (self.number % 5)  # stagger the first attempts
         self.last_chat = time.monotonic() - 30 * (self.number % 4)
         self.conversation = ""
 
@@ -310,28 +286,16 @@ class ActiveUser(Account):
             return None
 
     @task(6)
-    def poll(self) -> None:  # the frontend polls a generating quiz every 2 s; here: the ready quiz's status
-        self.get(f"/api/v1/quizzes/{self.account['quiz']}", "poll: GET /quizzes/{id}")
+    def poll(self) -> None:  # the frontend polls a generating summary every 2 s; here: the ready summary's status
+        self.get(f"/api/v1/documents/{self.account['document']}/summary", "poll: GET /documents/{id}/summary")
 
     @task(2)
     def poll_document(self) -> None:
         self.get(f"/api/v1/documents/{self.account['document']}", "poll: GET /documents/{id}")
 
     @task(1)
-    def take_quiz(self) -> None:
-        if time.monotonic() - self.last_attempt < 150:  # attempt:start and attempt:submit are 30 an hour per user
-            return
-        self.last_attempt = time.monotonic()
-        attempt = self.send("POST", f"/api/v1/quizzes/{self.account['quiz']}/attempts", "write: POST /attempts",
-                            (200, 201))
-        if not attempt:
-            return
-        for question in attempt["questions"]:
-            answer = {"choice": 0} if question["type"] == "mcq" else {"value": True}
-            self.send("PUT", f"/api/v1/attempts/{attempt['id']}/answers/{question['id']}", "write: PUT /answers",
-                      (200,), answer)
-        self.send("POST", f"/api/v1/attempts/{attempt['id']}/submit", "write: POST /submit", (200,))
-        self.get(f"/api/v1/courses/{self.account['course']}/mastery", "read-db: GET /courses/{id}/mastery")
+    def combined(self) -> None:
+        self.get(f"/api/v1/courses/{self.account['course']}/summaries?limit=50", "read-db: GET /courses/{id}/summaries")
 
     @task(1)
     def chat(self) -> None:
@@ -430,7 +394,7 @@ class UploadUser(FlowUser):
 
 
 class WriteUser(FlowUser):
-    """Course and conversation creation, and a quiz attempt answered and submitted."""
+    """Course and conversation creation, and a chat question asked in a new conversation."""
 
     wait_time = think(0.5, 1.5)
     weight = 1 if os.environ.get("LOAD_FLOW") == "writes" else 0
@@ -444,18 +408,15 @@ class WriteUser(FlowUser):
         self.call("POST", f"/api/v1/courses/{self.account['course']}/conversations", "write: conversation", {})
 
     @task(1)
-    def submit(self) -> None:
-        attempt = self.call("POST", f"/api/v1/quizzes/{self.account['quiz']}/attempts", "write: attempt")
-        if not attempt or "questions" not in attempt:
-            return
-        for question in attempt["questions"]:
-            answer = {"choice": 0} if question["type"] == "mcq" else {"value": True}
-            self.call("PUT", f"/api/v1/attempts/{attempt['id']}/answers/{question['id']}", "write: answer", answer)
-        self.call("POST", f"/api/v1/attempts/{attempt['id']}/submit", "write: submit")
+    def ask(self) -> None:
+        created = self.call("POST", f"/api/v1/courses/{self.account['course']}/conversations", "write: conversation", {})
+        if created and "id" in created:
+            self.call("POST", f"/api/v1/conversations/{created['id']}/messages", "write: chat",
+                      {"question": "What do mitochondria produce?"})
 
 
 class AdmissionUser(FlowUser):
-    """Generation admission: summaries (identical duplicates), quizzes, combined summaries and chat questions.
+    """Generation admission: summaries (identical duplicates), combined summaries and chat questions.
     User 0 is the noisy one: it sends four times as often as the others."""
 
     weight = 1 if os.environ.get("LOAD_FLOW") == "admission" else 0
@@ -468,11 +429,6 @@ class AdmissionUser(FlowUser):
     def summary(self) -> None:  # a regeneration: identical while in flight, deduplicated
         self.call("POST", f"/api/v1/documents/{self.account['document']}/summary", "admit: summary",
                   {"regenerate": True})
-
-    @task(2)
-    def quiz(self) -> None:
-        self.call("POST", f"/api/v1/courses/{self.account['course']}/quizzes", "admit: quiz",
-                  {"document_ids": [self.account["document"]], "question_count": 5})
 
     @task(1)
     def combined(self) -> None:
@@ -500,4 +456,4 @@ class PollUser(FlowUser):
 
     @task
     def poll(self) -> None:
-        self.call("GET", f"/api/v1/quizzes/{self.account['quiz']}", "poll: quiz status")
+        self.call("GET", f"/api/v1/documents/{self.account['document']}/summary", "poll: summary status")

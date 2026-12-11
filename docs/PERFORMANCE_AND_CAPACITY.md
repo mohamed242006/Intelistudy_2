@@ -1,5 +1,7 @@
 # Performance, capacity, rate limiting and caching (pre-Sprint-4 hardening)
 
+> **Simplified edition (2026-12-11).** This repository now keeps only *Ask your materials* (grounded chat with citations) and *Summaries*, with the accounts, courses, upload, processing and indexing they need. Quiz generation and taking, attempts and grading, topics, mastery and personalized practice were removed (code, routes, screens, tests; tables dropped by migration `0012_remove_quiz_mastery`). This document is kept as a record: where it describes those features, it describes the original full edition. Current state: [`README.md`](../README.md).
+
 **Status:** sprint record, final configuration measured 2026-11-30 and 2026-12-01. Starting point `post-eval-quality`
 at `e584391`. This sprint changed no product feature: personalized practice remains disabled, T-7 remains Proposed,
 `mastery_v1` is unchanged, and Sprint 4 (audio) has not started.

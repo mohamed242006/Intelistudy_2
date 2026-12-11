@@ -32,8 +32,6 @@ BODIES: dict[tuple[str, str], Any] = {
     ("POST", "/api/v1/conversations/{conversation_id}/messages"): {"question": "What do mitochondria produce?"},
     ("POST", "/api/v1/documents/{document_id}/summary"): {"regenerate": True},
     ("POST", "/api/v1/courses/{course_id}/summaries"): {"document_ids": [A["document"]]},
-    ("POST", "/api/v1/courses/{course_id}/quizzes"): {"document_ids": [A["document"]], "question_count": 5},
-    ("PUT", "/api/v1/attempts/{attempt_id}/answers/{question_id}"): {"choice": 0},
     ("POST", "/api/v1/courses"): {"name": "x"},
     ("POST", "/api/v1/auth/change-password"): {"current_password": "x" * 12, "new_password": "y" * 12 + "1"},
 }
@@ -42,7 +40,7 @@ BODIES: dict[tuple[str, str], Any] = {
 def call(method: str, url: str, token: str | None, body: Any = None) -> tuple[int, str]:
     data = None if body is None and method in ("GET", "DELETE") else json.dumps(body if body is not None else {}).encode()
     headers = {"Content-Type": "application/json", **({"Authorization": f"Bearer {token}"} if token else {})}
-    if method == "POST" and url.endswith(("/submit", "/retry-missed", "/attempts", "/regenerate", "/retry")):
+    if method == "POST" and url.endswith("/retry"):
         data = None  # these routes take no body
     request = urllib.request.Request(url, method=method, data=data, headers=headers)
     try:
@@ -65,12 +63,10 @@ def get(path: str, token: str) -> Any:
 
 
 spec = json.loads(urllib.request.urlopen(API + "/openapi.json").read())
-a_ids = {"course_id": A["course"], "document_id": A["document"], "quiz_id": A["quiz"], "attempt_id": A["attempt"]}
+a_ids = {"course_id": A["course"], "document_id": A["document"]}
 a_ids["summary_id"] = (get(f"/api/v1/courses/{A['course']}/summaries", A["token"])["items"] or [{"id": str(uuid.uuid4())}])[0]["id"]
 conversations = get(f"/api/v1/courses/{A['course']}/conversations", A["token"])["items"]
 a_ids["conversation_id"] = conversations[0]["id"] if conversations else str(uuid.uuid4())
-questions = get(f"/api/v1/quizzes/{A['quiz']}", A["token"]).get("questions") or [{"id": str(uuid.uuid4())}]
-a_ids["question_id"] = questions[0]["id"]
 random_404 = strip_request_id(call("GET", WEB + f"/api/v1/courses/{uuid.uuid4()}", B["token"])[1])
 
 rows, violations = [], 0
@@ -105,9 +101,7 @@ for path, operations in sorted(spec["paths"].items()):
         rows.append(f"| `{method} {path}` | " + " | ".join(cells) + " |")
 
 # mixed id arrays: B's own course and document plus one of A's documents must fail as a whole, creating nothing
-for path, body in ((f"/api/v1/courses/{B['course']}/summaries", {"document_ids": [B["document"], A["document"]]}),
-                   (f"/api/v1/courses/{B['course']}/quizzes", {"document_ids": [B["document"], A["document"]],
-                                                              "question_count": 5})):
+for path, body in ((f"/api/v1/courses/{B['course']}/summaries", {"document_ids": [B["document"], A["document"]]}),):
     before = len(get(path, B["token"])["items"])
     status, text = call("POST", WEB + path, B["token"], body)
     after = len(get(path, B["token"])["items"])

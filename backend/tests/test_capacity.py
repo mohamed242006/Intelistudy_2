@@ -2,7 +2,7 @@
 
 Token buckets, admission gates, the capacity middleware, the database-pool/thread invariant (the measured collapse),
 generation and processing backpressure, fair job order, the provider's Retry-After, the job deadline, the released
-connection during provider calls, the single-process guard, the metrics endpoint and the quiz-list query count.
+connection during provider calls, the single-process guard and the metrics endpoint.
 """
 
 from __future__ import annotations
@@ -18,22 +18,21 @@ from typing import Any
 
 import httpx
 from pydantic import SecretStr
-from sqlalchemy import event, select, update
+from sqlalchemy import select, update
 
 from ai.answering.llm import LLMError
 from ai.answering.models import LLMResponse
 from ai.answering.models import Message as LLMMessage
 from backend.app.core.capacity import Admission, Gate, TokenBucketLimiter, request_class, route_template
 from backend.app.core.config import ConfigurationError
-from backend.app.db.models import GenerationJob, JobStatus, ProcessingJob, Quiz, QuizSource, UsageFeature
+from backend.app.db.models import GenerationJob, JobStatus, ProcessingJob, UsageFeature
 from backend.app.main import _single_process_guard, create_app
 from backend.app.providers.openai_compatible import DeepSeekProvider, retry_after_seconds
 from backend.app.services.queueing import fair_next
 from backend.app.services.usage import MeteredLLM
 from backend.tests.helpers import make_settings
 from backend.tests.m1_base import M1Case
-from backend.tests.m4_base import M4Case
-from backend.tests.m5_base import M5Case
+from backend.tests.m4_base import FACTS, M4Case, summary_reply
 
 
 class FakeMonotonic:
@@ -120,7 +119,7 @@ class AdmissionTests(unittest.TestCase):
         self.assertEqual(request_class("POST", f"/api/v1/courses/{cid}/documents"), "upload")
         self.assertEqual(request_class("GET", f"/api/v1/courses/{cid}/documents"), "general")
         self.assertEqual(route_template(f"/api/v1/documents/{did}/summary"), "/api/v1/documents/{id}/summary")
-        self.assertEqual(route_template("/api/v1/courses/12345abc/topics"), "/api/v1/courses/{id}/topics")
+        self.assertEqual(route_template("/api/v1/courses/12345abc/summaries"), "/api/v1/courses/{id}/summaries")
         self.assertEqual(route_template("/etc/passwd"), "other")
         self.assertNotIn(cid, route_template(f"/api/v1/courses/{cid}"))
         gate = Gate("g", 1)
@@ -276,35 +275,41 @@ def _user_with_token(app: Any) -> tuple[str, str]:
 
 
 # ------------------------------------------------------------------------------------------ generation
-class GenerationBackpressureTests(M5Case):
+class GenerationBackpressureTests(M4Case):
     def settings_overrides(self) -> dict[str, Any]:
         return {**super().settings_overrides(), "max_active_generation_jobs_per_user": 2,
                 "max_queued_generation_jobs": 3}
 
-    def quiz(self, count: int, client: Any = None, token: str = "", course: str = "", docs: Any = None) -> Any:
-        return (client or self.a).post(f"/api/v1/courses/{course or self.a_course}/quizzes",
-                                       headers=self.bearer(token or self.a_token),
-                                       json={"question_count": count, "document_ids": docs or [self.doc_cells]})
+    def setUp(self) -> None:
+        super().setUp()
+        self.docs = [self.deck(self.a, self.a_token, self.a_course, f"a{n}.pptx", [FACTS[n]]) for n in range(3)]
+        self.use(summary_reply)
+
+    def summarize(self, document_id: str, client: Any = None, token: str = "", **body: Any) -> Any:
+        return self.post_summary(client or self.a, token or self.a_token, document_id, **body)
 
     def test_cap_15_per_user_active_jobs_are_bounded_with_429_and_a_refusal_costs_no_rate_slot(self) -> None:
-        self.assertEqual(self.quiz(5).status_code, 202)
-        self.assertEqual(self.quiz(6).status_code, 202)
-        refused = self.quiz(7)
+        self.assertEqual(self.summarize(self.docs[0]).status_code, 202)
+        self.assertEqual(self.summarize(self.docs[1]).status_code, 202)
+        refused = self.summarize(self.docs[2])
         self.assertEqual(refused.status_code, 429)
         self.assertEqual(refused.json()["type"], "about:blank#too_many_jobs")
         self.assertEqual(refused.headers["retry-after"], "30")
         with self.db() as session:
             self.assertEqual(len(session.scalars(select(GenerationJob)).all()), 2)  # nothing created for the refusal
         self.generate()
-        self.assertEqual(self.quiz(8).status_code, 202)  # finished jobs free the allowance
+        self.assertEqual(self.summarize(self.docs[2]).status_code, 202)  # finished jobs free the allowance
 
     def test_cap_16_a_full_global_queue_answers_503_and_reuse_of_in_flight_work_still_works(self) -> None:
         other = self.create_course(self.b_token, "B course")
         doc_b = self.deck(self.b, self.b_token, other, "b.pptx")
-        self.assertEqual(self.quiz(5).status_code, 202)
-        self.assertEqual(self.quiz(6).status_code, 202)
-        self.assertEqual(self.quiz(5, self.b, self.b_token, other, [doc_b]).status_code, 202)  # 3 queued: full
-        busy = self.quiz(6, self.b, self.b_token, other, [doc_b])
+        doc_b2 = self.deck(self.b, self.b_token, other, "b2.pptx", [FACTS[1]])
+        self.assertEqual(self.summarize(self.docs[0]).status_code, 202)
+        self.assertEqual(self.summarize(self.docs[1]).status_code, 202)
+        self.assertEqual(self.summarize(doc_b, self.b, self.b_token).status_code, 202)  # 3 queued: full
+        again = self.summarize(self.docs[0])  # an identical in-flight request is reused, not refused
+        self.assertEqual(again.status_code, 202, again.text)
+        busy = self.summarize(doc_b2, self.b, self.b_token)
         self.assertEqual(busy.status_code, 503)
         self.assertEqual(busy.json()["type"], "about:blank#generation_busy")
         self.assertEqual(busy.headers["retry-after"], "60")
@@ -319,7 +324,7 @@ class GenerationBackpressureTests(M5Case):
             jobs = []
             for owner, minutes in ((self.a_id, 0), (self.a_id, 1), (self.a_id, 2), (self.b_id, 3), (self.b_id, 4)):
                 job = GenerationJob(owner_id=owner, course_id=self.a_course if owner == self.a_id else self.b_course,
-                                    kind="quiz", status=JobStatus.QUEUED.value, created_at=now + timedelta(minutes=minutes))
+                                    kind="summary", status=JobStatus.QUEUED.value, created_at=now + timedelta(minutes=minutes))
                 session.add(job)
                 jobs.append((owner, job))
             session.commit()
@@ -333,31 +338,6 @@ class GenerationBackpressureTests(M5Case):
                                 .values(status="done", started_at=served_at))
         # FIFO would give a, a, a, b, b: B's first job now runs second, not fourth
         self.assertEqual(order, ["a", "b", "a", "b", "a"])
-
-    def test_cap_18_the_quiz_list_uses_a_constant_number_of_queries(self) -> None:
-        counts = []
-        for total in (2, 12):
-            with self.db() as session:
-                for n in range(total - len(session.scalars(select(Quiz).where(Quiz.owner_id == self.a_id)).all())):
-                    quiz = Quiz(owner_id=self.a_id, course_id=self.a_course, title=f"Q{n}", status="ready",
-                                requested_count=5, question_count=5, question_types=["mcq"], generation=0)
-                    session.add(quiz)
-                    session.flush()
-                    session.add(QuizSource(quiz_id=quiz.id, owner_id=self.a_id, document_id=self.doc_cells))
-                session.commit()
-            statements: list[str] = []
-            listener = lambda *a: statements.append(a[2])  # noqa: E731
-            event.listen(self.app.state.engine, "before_cursor_execute", listener)
-            try:
-                response = self.a.get(f"/api/v1/courses/{self.a_course}/quizzes", headers=self.bearer(self.a_token))
-            finally:
-                event.remove(self.app.state.engine, "before_cursor_execute", listener)
-            self.assertEqual(response.status_code, 200)
-            self.assertEqual(len(response.json()["items"]), total)
-            self.assertTrue(all(item["source_document_ids"] == [self.doc_cells] for item in response.json()["items"]))
-            counts.append(len(statements))
-        self.assertEqual(counts[0], counts[1])  # was one more query per quiz (N+1)
-
 
 class ProcessingBackpressureTests(M4Case):
     def settings_overrides(self) -> dict[str, Any]:
@@ -411,7 +391,7 @@ class MeteredLLMTests(M1Case):
     def test_cap_21_no_provider_call_starts_after_the_job_deadline(self) -> None:
         with self.db() as session:
             inner = _Inner(session)
-            llm = MeteredLLM(inner, self.app.state.ledger, session, self.a_id, UsageFeature.QUIZ,
+            llm = MeteredLLM(inner, self.app.state.ledger, session, self.a_id, UsageFeature.SUMMARY,
                              deadline=time.monotonic() - 1)
             with self.assertRaises(LLMError):
                 llm.generate([LLMMessage("user", "q")])

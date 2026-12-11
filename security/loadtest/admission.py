@@ -3,8 +3,9 @@
 1. Deduplication: each of K accounts sends N identical summary regenerations, then N identical combined-summary
    requests, all at once. Counts the jobs and combined summaries created (read-only from the isolated database) and,
    after the runner drains, the provider calls (the usage ledger, one row per call).
-2. Limits: one account sends quiz requests past quiz:user and chat messages past chat:user; checks the 429s and that
-   every Retry-After is a positive integer no larger than the window.
+2. Limits: one account sends summary regenerations past summary:user (waiting for each to finish, so none is
+   deduplicated) and chat messages past chat:user; checks the 429s and that every Retry-After is a positive integer no
+   larger than the window.
 3. Chat wave: C accounts ask one question each at the same moment (synchronous provider calls inside the request).
 
 Usage: admission.py PLAN_JSON WORK_DIR [K] [N] [C]   Prints a JSON summary. Never prints tokens.
@@ -89,9 +90,12 @@ result["dedup"] = {
     "stuck_jobs": db("SELECT count(*) FROM generation_jobs WHERE status IN ('queued','running')"),
 }
 # 2. limits -------------------------------------------------------------------------------------------------------
-quiz_account, chat_account = ACCOUNTS[K], ACCOUNTS[K + 1]
-quiz = [call("POST", f"/api/v1/courses/{quiz_account['course']}/quizzes", quiz_account["token"],
-             {"document_ids": [quiz_account["document"]], "question_count": 5}) for _ in range(7)]
+summary_account, chat_account = ACCOUNTS[K], ACCOUNTS[K + 1]
+summaries = []
+for _ in range(12):  # summary:user allows 10 an hour; the seed's first summary already used one
+    summaries.append(call("POST", f"/api/v1/documents/{summary_account['document']}/summary",
+                          summary_account["token"], {"regenerate": True}))
+    drain()  # finished before the next one, so each request is admitted (or limited), never deduplicated
 status, conversation_headers, _ = call("POST", f"/api/v1/courses/{chat_account['course']}/conversations",
                                        chat_account["token"], {})
 with urllib.request.urlopen(urllib.request.Request(
@@ -109,7 +113,8 @@ def retry_after_ok(rows: list[tuple[int, dict[str, str], float]], window: int) -
 
 
 result["limits"] = {
-    "quiz_status_codes": dict(Counter(s for s, _, _ in quiz)), "quiz_retry_after_valid": retry_after_ok(quiz, 3600),
+    "summary_status_codes": dict(Counter(s for s, _, _ in summaries)),
+    "summary_retry_after_valid": retry_after_ok(summaries, 3600),
     "chat_status_codes": dict(Counter(s for s, _, _ in chat)), "chat_retry_after_valid": retry_after_ok(chat, 60),
 }
 drain()

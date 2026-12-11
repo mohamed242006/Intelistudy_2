@@ -76,24 +76,26 @@ class CiGateTests(unittest.TestCase):
         self.assertEqual(set(names), ids)
 
     def test_every_m4_gate_item_has_exactly_one_test(self) -> None:
-        """M4 release gate rule: one ``test_g4_<id>_...`` per row of docs/M4_RELEASE_GATE.md (67), no orphan tests."""
+        """M4 release gate rule: one ``test_g4_<id>_...`` per row of docs/M4_RELEASE_GATE.md (38 in the simplified
+        edition), no orphan tests."""
         gate = (ROOT / "docs" / "M4_RELEASE_GATE.md").read_text(encoding="utf-8")
         ids = {i.lower().replace("-", "_") for i in re.findall(r"^\| (G4-[A-Z0-9]+-\d+) \|", gate, re.M)}
         names: list[str] = []
         for path in (ROOT / "backend" / "tests").glob("test_g4_*.py"):
             names += re.findall(r"def test_(g4_[a-z0-9]+_\d+)_", path.read_text(encoding="utf-8"))
-        self.assertEqual(len(ids), 67)
+        self.assertEqual(len(ids), 38)
         self.assertEqual(sorted(set(names)), sorted(names), "duplicate gate tests")
         self.assertEqual(set(names), ids)
 
     def test_every_m5_gate_item_has_exactly_one_test(self) -> None:
-        """M5 release gate rule: one ``test_g5_<id>_...`` per row of docs/M5_RELEASE_GATE.md (61), no orphan tests."""
+        """M5 release gate rule: one ``test_g5_<id>_...`` per row of docs/M5_RELEASE_GATE.md (13 in the simplified
+        edition), no orphan tests."""
         gate = (ROOT / "docs" / "M5_RELEASE_GATE.md").read_text(encoding="utf-8")
         ids = {i.lower().replace("-", "_") for i in re.findall(r"^\| (G5-[A-Z0-9]+-\d+) \|", gate, re.M)}
         names: list[str] = []
         for path in (ROOT / "backend" / "tests").glob("test_g5_*.py"):
             names += re.findall(r"def test_(g5_[a-z0-9]+_\d+)_", path.read_text(encoding="utf-8"))
-        self.assertEqual(len(ids), 61)
+        self.assertEqual(len(ids), 13)
         self.assertEqual(sorted(set(names)), sorted(names), "duplicate gate tests")
         self.assertEqual(set(names), ids)
 

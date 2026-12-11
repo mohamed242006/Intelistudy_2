@@ -91,7 +91,7 @@ class Metrics:
 REGISTRY = Metrics()
 
 #: bounded vocabulary of job kinds (generation kinds plus document processing)
-JOB_KINDS = frozenset({"summary", "course_summary", "quiz", "processing"})
+JOB_KINDS = frozenset({"summary", "course_summary", "processing"})
 #: terminal outcomes: each job records exactly one of these
 JOB_OUTCOMES = frozenset({"completed", "failed", "timed_out", "cancelled"})
 

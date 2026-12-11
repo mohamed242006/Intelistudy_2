@@ -6,9 +6,8 @@ In process, on a throwaway SQLite database (never the development database), met
    statements per page constant).
 2. One conversation of 2,000 messages: latency and response size of GET /conversations/{id} (it returns every
    message; there is no pagination).
-3. Lifecycle: delete the extra-large course (1,000 documents, 200 quizzes, 50 x 400 messages, 10,000 events)
-   through the API; time it; then count rows left in every table that references the course, its quizzes,
-   attempts, conversations or topics (orphans must be 0).
+3. Lifecycle: delete the extra-large course (1,000 documents with summaries, 50 x 400 messages) through the API;
+   time it; then count rows left in every table that references the course or its conversations (orphans must be 0).
 4. Metric labels in use after all of it (the registry is process wide), and the database size.
 
 Usage: PYTHONPATH=. python security/loadtest/volume.py
@@ -103,21 +102,15 @@ def main() -> None:
             print(f"- DELETE /courses/{{id}}: HTTP {deleted.status_code} in {took:.2f} s")
             with app.state.engine.connect() as connection:
                 left = {}
-                for table, column in (("documents", "course_id"), ("quizzes", "course_id"),
-                                      ("conversations", "course_id"), ("course_topics", "course_id"),
+                for table, column in (("documents", "course_id"), ("conversations", "course_id"),
                                       ("course_summaries", "course_id"), ("summaries", "course_id"),
-                                      ("mastery_events", "course_id"), ("quiz_attempts", "course_id"),
                                       ("generation_jobs", "course_id")):
                     left[table] = connection.execute(text(f"select count(*) from {table} where {column} = :c"),
                                                      {"c": ids["course"]}).scalar()
                 orphans = {
-                    "quiz_questions": "select count(*) from quiz_questions where quiz_id not in (select id from quizzes)",
-                    "quiz_answer_keys": "select count(*) from quiz_answer_keys where quiz_id not in (select id from quizzes)",
-                    "quiz_sources": "select count(*) from quiz_sources where quiz_id not in (select id from quizzes)",
-                    "attempt_results": "select count(*) from attempt_results where attempt_id not in "
-                                       "(select id from quiz_attempts)",
                     "messages": "select count(*) from messages where conversation_id not in (select id from conversations)",
-                    "topic_aliases": "select count(*) from topic_aliases where topic_id not in (select id from course_topics)",
+                    "course_summary_sources": "select count(*) from course_summary_sources where summary_id not in "
+                                              "(select id from course_summaries)",
                 }
                 for name, query in orphans.items():
                     left[name] = connection.execute(text(query)).scalar()

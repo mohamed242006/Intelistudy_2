@@ -106,7 +106,7 @@ class RateLimitTests(unittest.TestCase):
         self.assertEqual(ctx.exception.headers["Retry-After"], "60")
 
     def test_contract_limits_exist_for_every_protected_action(self) -> None:
-        for scope in ("login:ip", "login:account", "register:ip", "upload:user", "chat:user", "quiz:user", "summary:user"):
+        for scope in ("login:ip", "login:account", "register:ip", "upload:user", "chat:user", "summary:user"):
             self.assertIn(scope, LIMITS)
         self.assertEqual((LIMITS["login:ip"].max_events, LIMITS["login:ip"].window_seconds), (5, 60))
 

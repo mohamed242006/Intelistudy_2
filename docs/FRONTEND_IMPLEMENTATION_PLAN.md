@@ -1,7 +1,9 @@
 # Frontend Implementation Plan
 
+> **Simplified edition (2026-12-11).** This repository now keeps only *Ask your materials* (grounded chat with citations) and *Summaries*, with the accounts, courses, upload, processing and indexing they need. Quiz generation and taking, attempts and grading, topics, mastery and personalized practice were removed (code, routes, screens, tests; tables dropped by migration `0012_remove_quiz_mastery`). This document is kept as a record: where it describes those features, it describes the original full edition. Current state: [`README.md`](../README.md).
+
 **Status:** proposal approved for implementation, 2026-11-25. **Progress (2026-11-26):** F0-A, F0-B and F1 complete
-(CI green); F2 implemented, awaiting CI ([`F2_GATE.md`](F2_GATE.md): GF2-29 recorded open, sign-off table empty);
+(CI green); F2 implemented, awaiting CI (`F2_GATE.md` (removed in the simplified edition): GF2-29 recorded open, sign-off table empty);
 F3-F5 not started. Section 11.3 decisions taken
 so far are recorded in the F0A, F0B, F1 and F2 gate documents.
 **Visual source of truth:** [`figma_ui_context.md`](figma_ui_context.md) (revision 2; cited as "UI §n"), and behind it
@@ -332,5 +334,5 @@ Sprint 3 built:
 The 08 Analytics screen at `/analytics` and M8 are still not built. The status line at the top of this plan is the
 2026-11-26 snapshot; the [`README.md` roadmap](../README.md#roadmap) is current.
 The backend milestone it waits for is Sprint 2 (mastery data model); its read APIs exist since 2026-11-29
-([`MASTERY_MODEL.md`](MASTERY_MODEL.md)), and their TypeScript types are generated, but no screen uses them yet. Personalized practice quizzes also wait for the
-proposed T-6 amendment [`TEAM_DECISION_T-7.md`](TEAM_DECISION_T-7.md). The exam builder stays excluded either way.
+(`MASTERY_MODEL.md` (removed in the simplified edition)), and their TypeScript types are generated, but no screen uses them yet. Personalized practice quizzes also wait for the
+proposed T-6 amendment `TEAM_DECISION_T-7.md` (removed in the simplified edition). The exam builder stays excluded either way.

@@ -5,15 +5,15 @@ import { ALICE } from "./accounts";
 import { makeFixtures, seriousViolations, signIn } from "./support";
 
 /**
- * Add materials with "Add these files", then one combined Summary and one multi-file Quiz from selected files, against
- * the isolated backend with the deterministic test provider. Runs after quiz.spec.ts with the run's existing account.
+ * Add materials with "Add these files", then one combined Summary from selected files, against the isolated backend
+ * with the deterministic test provider. Runs after grounded.spec.ts with the run's existing account.
  */
 test.describe.configure({ mode: "serial" });
 
 const COURSE = "Multi-file study";
 const TARGET_WIDTHS = [360, 768, 1366, 1920];
-// quiz-notes.pdf holds the facts the deterministic test model writes questions from (tests/e2e/fixtures)
-const READY = ["quiz-notes.pdf", "lecture-notes.pdf", "lecture-slides.pptx", "handout.docx"];
+// study-notes.pdf holds eight distinct facts (tests/e2e/fixtures)
+const READY = ["study-notes.pdf", "lecture-notes.pdf", "lecture-slides.pptx", "handout.docx"];
 let fixtures = "";
 let context: BrowserContext;
 let page: Page;
@@ -39,7 +39,7 @@ test.beforeAll(async ({ browser }: { browser: Browser }) => {
   page.on("request", (request: Request) => {
     if (request.method() !== "POST") return;
     const path = new URL(request.url()).pathname;
-    if (/\/(summaries|quizzes)$/.test(path)) posts.push({ path, body: request.postDataJSON() });
+    if (/\/summaries$/.test(path)) posts.push({ path, body: request.postDataJSON() });
   });
 });
 
@@ -95,41 +95,4 @@ test("SEL-E2E Select all picks ready files only; one combined summary is grounde
   expect(await groups.count()).toBeGreaterThanOrEqual(2); // content from more than one file, each under its file
   expect(await seriousViolations(page), "Combined summary").toEqual([]);
   expect(await noOverflow(page), "Combined summary: overflow").toEqual([]);
-});
-
-test("SEL-E2E a quiz from two selected files: generated, taken, submitted and reviewed with per-question sources", async () => {
-  test.setTimeout(240_000);
-  await page.goto(`${workspaceUrl}/quizzes`);
-  await expect(page.getByRole("heading", { level: 1, name: "Quizzes" })).toBeVisible();
-  await page.getByRole("checkbox", { name: "quiz-notes.pdf" }).check();
-  await page.getByRole("checkbox", { name: "lecture-notes.pdf" }).check();
-  await expect(page.getByRole("checkbox", { name: "Select all ready files" })).toHaveJSProperty("indeterminate", true);
-  await page.getByLabel("Number of questions").fill("6");
-  expect(await noOverflow(page), "Quiz form: overflow").toEqual([]);
-  await page.getByRole("button", { name: "Create quiz from 2 files" }).click();
-  await expect(page).toHaveURL(/\/quizzes\/[0-9a-f-]{36}$/);
-  const quizPost = posts.filter((p) => p.path.endsWith("/quizzes"));
-  expect(quizPost).toHaveLength(1);
-  expect((quizPost[0]!.body as { document_ids: string[] }).document_ids).toHaveLength(2);
-  await expect(page.getByRole("button", { name: "Start quiz" })).toBeVisible({ timeout: 120_000 });
-  await expect(page.getByText(/2 SOURCE FILES:/)).toBeVisible();
-  await page.getByRole("button", { name: "Start quiz" }).click();
-  await expect(page).toHaveURL(/\/attempts\/[0-9a-f-]{36}$/);
-  const total = Number(((await page.getByText(/^Question 1 of \d+$/).textContent()) ?? "").match(/of (\d+)/)![1]);
-  for (let i = 1; i <= total; i += 1) {
-    await page.getByRole("group").first().getByRole("radio").first().check();
-    await expect(page.getByText("Saved", { exact: true })).toBeVisible();
-    if (i < total) await page.getByRole("button", { name: "Next question" }).click();
-  }
-  await page.getByRole("button", { name: "Finish quiz" }).first().click();
-  await page.getByRole("dialog", { name: "Submit your answers?" }).getByRole("button", { name: "Submit answers" }).click();
-  await expect(page).toHaveURL(/\/attempts\/[0-9a-f-]{36}\/review$/);
-  await expect(page.getByRole("heading", { level: 2, name: /^\d+ of \d+ correct$/ })).toBeVisible();
-  const review = await page.locator("main").innerText();
-  expect(review).toContain("EVIDENCE");
-  expect(review).not.toContain("lecture-slides.pptx"); // only the selected files are sources
-  expect(review).not.toContain("handout.docx");
-  expect(review).not.toContain("damaged.pdf");
-  expect(await seriousViolations(page), "Multi-file quiz review").toEqual([]);
-  expect(await noOverflow(page), "Review: overflow").toEqual([]);
 });

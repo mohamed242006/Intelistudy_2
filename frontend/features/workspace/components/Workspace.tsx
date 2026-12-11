@@ -25,8 +25,6 @@ import { documentActionError } from "@/features/documents/messages";
 import { allState, fileKind, prune, selectAll, splitName, toggle } from "@/features/documents/selection";
 import { documentView, summarise } from "@/features/documents/status";
 import { FIGMA, PROVISIONAL } from "@/features/documents/strings";
-import { QuizStatusTag } from "@/features/quiz/components/QuizListPage";
-import { useQuizzes } from "@/features/quiz/hooks";
 import { useCourseSummaries, useCreateSummary, useRequestSummary, useSummary, singleSummaryHref } from "@/features/summary/hooks";
 import { generationFailure, summaryLoadProblem, summaryRequestError } from "@/features/summary/messages";
 import { ApiError } from "@/lib/api/errors";
@@ -43,8 +41,8 @@ const FILTER_FROM = 7;
  * - Materials (left): every file with a real checkbox (ready files only), Select all (tri-state), Clear, the count.
  *   Clicking a file's name PREVIEWS it (left accent bar; drives the details panel); ticking its box CHECKS it for batch
  *   actions (accent fill). The two states are independent and look different.
- * - Focus card (centre): with nothing checked, a study overview from real data (counts, recent combined summaries and
- *   quizzes); with files checked, the selection with its actions. On narrow screens the actions sit in a bottom bar.
+ * - Focus card (centre): with nothing checked, a study overview from real data (counts, recent combined summaries);
+ *   with files checked, the selection with its actions (summarise them, or ask questions about just those files). On narrow screens the actions sit in a bottom bar.
  * - Details (right): the previewed file, with its summary in its real state (create / processing / retry / open).
  */
 export function Workspace({ courseId }: { courseId: string }) {
@@ -59,7 +57,6 @@ export function Workspace({ courseId }: { courseId: string }) {
   const retry = useRetryDocument(courseId);
   const download = useDownloadDocument();
   const combined = useCourseSummaries(courseId, { enabled: course.isSuccess && !deleted });
-  const quizzes = useQuizzes(courseId, { enabled: course.isSuccess && !deleted });
   const createSummary = useCreateSummary(courseId);
   const [renaming, setRenaming] = useState(false);
   const [deletingCourse, setDeletingCourse] = useState(false);
@@ -122,10 +119,6 @@ export function Workspace({ courseId }: { courseId: string }) {
         onError: (error) => toast(summaryRequestError(error), "warning"),
       });
     },
-    quiz: () => {
-      handOff(courseId, "quiz", selection);
-      router.push(`${base}/quizzes?from=workspace`);
-    },
     ask: () => {
       handOff(courseId, "chat", selection);
       router.push(`${base}/chat?from=workspace`);
@@ -147,9 +140,6 @@ export function Workspace({ courseId }: { courseId: string }) {
           <div role="group" aria-label={WORKSPACE.courseActions} className="flex flex-wrap items-center gap-2">
             <ButtonLink href={`${base}/chat`} leadingIcon={<Icon name="message" size={16} />}>
               {WORKSPACE.ask}
-            </ButtonLink>
-            <ButtonLink href={`${base}/mastery`} variant="secondary" leadingIcon={<Icon name="target" size={16} />}>
-              {WORKSPACE.mastery}
             </ButtonLink>
             <Button variant="ghost" onClick={() => setRenaming(true)}>
               {COURSE_COPY.rename}
@@ -313,7 +303,6 @@ export function Workspace({ courseId }: { courseId: string }) {
             uploadHref={uploadHref}
             base={base}
             combined={combined.data?.items ?? null}
-            quizzes={quizzes.data?.pages.flatMap((p) => p.items) ?? null}
             now={now}
           />
         )}
@@ -338,7 +327,6 @@ export function Workspace({ courseId }: { courseId: string }) {
             onRetry={() => runRetry(previewed)}
             onDelete={() => setDeletingDoc(previewed)}
             summaryAction={<SummaryAction courseId={courseId} documentId={previewed.id} enabled={previewed.status === "ready"} />}
-            quizHref={`${base}/quizzes?document=${encodeURIComponent(previewed.id)}`}
           />
         ) : documents.isPending ? (
           <div aria-hidden="true" className="flex flex-col gap-3">
@@ -485,16 +473,13 @@ function MaterialRow({ doc, now, active, checked, href, onCheck, onRetry, retryi
 function SelectionActions({ count, creating, actions, compact = false }: {
   count: number;
   creating: boolean;
-  actions: { summary: () => void; quiz: () => void; ask: () => void; clear: () => void };
+  actions: { summary: () => void; ask: () => void; clear: () => void };
   compact?: boolean;
 }) {
   return (
     <>
       <Button loading={creating} onClick={actions.summary} leadingIcon={<Icon name="book" size={16} />}>
         {creating ? WORKSPACE.creatingSummary : WORKSPACE.createSummary(count)}
-      </Button>
-      <Button variant="secondary" onClick={actions.quiz} leadingIcon={<Icon name="quiz" size={16} />}>
-        {WORKSPACE.createQuiz}
       </Button>
       <Button variant="secondary" onClick={actions.ask} leadingIcon={<Icon name="message" size={16} />}>
         {compact ? "Ask" : WORKSPACE.askSelected}
@@ -576,7 +561,6 @@ function SummaryAction({ courseId, documentId, enabled }: { courseId: string; do
 }
 
 type CombinedItem = { id: string; title: string; status: string; source_documents: unknown[]; created_at: string };
-type QuizItem = { id: string; title: string; status: string; question_count: number; created_at: string };
 
 function Stat({ icon, label, value }: { icon: IconName; label: string; value: string }) {
   return (
@@ -593,7 +577,7 @@ function Stat({ icon, label, value }: { icon: IconName; label: string; value: st
 }
 
 /** Nothing checked: what this course holds (real counts and recent items only) and how to start. */
-function Overview({ total, indexed, processing, loaded, uploadHref, base, combined, quizzes, now }: {
+function Overview({ total, indexed, processing, loaded, uploadHref, base, combined, now }: {
   total: number;
   indexed: number;
   processing: number;
@@ -601,7 +585,6 @@ function Overview({ total, indexed, processing, loaded, uploadHref, base, combin
   uploadHref: string;
   base: string;
   combined: CombinedItem[] | null;
-  quizzes: QuizItem[] | null;
   now: Date;
 }) {
   if (loaded && total === 0) {
@@ -627,38 +610,29 @@ function Overview({ total, indexed, processing, loaded, uploadHref, base, combin
         <p className="max-w-[70ch] text-body-sm text-fg-secondary">{indexed > 0 ? WORKSPACE.overviewBody : WORKSPACE.overviewNoReady}</p>
       </div>
       {loaded ? (
-        <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
           <Stat icon="file" label={WORKSPACE.stats.files} value={String(total)} />
           <Stat icon="checkCircle" label={processing ? `${WORKSPACE.stats.ready} · ${processing} processing` : WORKSPACE.stats.ready} value={String(indexed)} />
           <Stat icon="layers" label={WORKSPACE.stats.summaries} value={combined ? String(combined.length) : "–"} />
-          <Stat icon="quiz" label={WORKSPACE.stats.quizzes} value={quizzes ? String(quizzes.length) : "–"} />
         </div>
       ) : null}
-      <div className="grid gap-5 xl:grid-cols-2">
+      <div className="grid gap-5">
         <Recent
           title={WORKSPACE.recentSummaries}
           more={{ href: `${base}/summaries`, label: WORKSPACE.allSummaries }}
           empty={WORKSPACE.noSummaries}
           items={combined?.slice(0, 3).map((s) => ({ id: s.id, href: `/summaries/${encodeURIComponent(s.id)}`, title: s.title, meta: [`${s.source_documents.length} files`, relativeTime(s.created_at, now)].join(" · "), status: s.status })) ?? null}
         />
-        <Recent
-          title={WORKSPACE.recentQuizzes}
-          more={{ href: `${base}/quizzes`, label: WORKSPACE.allQuizzes }}
-          empty={WORKSPACE.noQuizzes}
-          quiz
-          items={quizzes?.slice(0, 3).map((q) => ({ id: q.id, href: `/quizzes/${encodeURIComponent(q.id)}`, title: q.title, meta: [q.status === "ready" ? `${q.question_count} questions` : null, relativeTime(q.created_at, now)].filter(Boolean).join(" · "), status: q.status })) ?? null}
-        />
       </div>
     </section>
   );
 }
 
-function Recent({ title, more, empty, items, quiz = false }: {
+function Recent({ title, more, empty, items }: {
   title: string;
   more: { href: string; label: string };
   empty: string;
   items: { id: string; href: string; title: string; meta: string; status: string }[] | null;
-  quiz?: boolean;
 }) {
   return (
     <div className="flex min-w-0 flex-col gap-2">
@@ -679,7 +653,7 @@ function Recent({ title, more, empty, items, quiz = false }: {
                   <span className="min-w-0 flex-1 truncate text-label text-fg" title={item.title}>
                     {item.title}
                   </span>
-                  {quiz ? <QuizStatusTag status={item.status} /> : <Tag tone={item.status === "ready" ? "success" : item.status === "failed" ? "danger" : "accent"}>{item.status === "ready" ? "Ready" : item.status === "failed" ? "Failed" : "Generating"}</Tag>}
+                  <Tag tone={item.status === "ready" ? "success" : item.status === "failed" ? "danger" : "accent"}>{item.status === "ready" ? "Ready" : item.status === "failed" ? "Failed" : "Generating"}</Tag>
                 </span>
                 <span className="text-caption text-fg-secondary">{item.meta}</span>
               </Link>

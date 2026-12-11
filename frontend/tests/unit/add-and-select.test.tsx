@@ -194,11 +194,9 @@ describe("SEL reusable document selection", () => {
     const failedNow = DOCS_ALL.map((d) => (d.id === LONG.id ? { ...d, status: "failed" } : d));
     expect(prune([READY_A.id, LONG.id, "gone"], failedNow)).toEqual({ kept: [READY_A.id], dropped: [LONG.id, "gone"] });
     expect([selectedCountText(1), selectedCountText(3), selectedCountText(0)]).toEqual(["1 file selected", "3 files selected", "0 files selected"]);
-    expect([SELECTION_COPY.createSummary(1), SELECTION_COPY.createSummary(3), SELECTION_COPY.createQuiz(1), SELECTION_COPY.createQuiz(3)]).toEqual([
+    expect([SELECTION_COPY.createSummary(1), SELECTION_COPY.createSummary(3)]).toEqual([
       "Create summary from 1 file",
       "Create summary from 3 files",
-      "Create quiz from 1 file",
-      "Create quiz from 3 files",
     ]);
     expect(splitName("notes.final.pptx")).toEqual({ stem: "notes.final", ext: ".pptx" });
     expect(splitName("README")).toEqual({ stem: "README", ext: "" });

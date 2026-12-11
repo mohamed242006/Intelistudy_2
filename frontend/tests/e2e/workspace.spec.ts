@@ -13,7 +13,7 @@ import { makeFixtures, seriousViolations, signIn } from "./support";
 test.describe.configure({ mode: "serial" });
 
 const COURSE = "Multi-file study";
-const READY = ["quiz-notes.pdf", "lecture-notes.pdf", "lecture-slides.pptx", "handout.docx"];
+const READY = ["study-notes.pdf", "lecture-notes.pdf", "lecture-slides.pptx", "handout.docx"];
 const WIDTHS = [360, 768, 1366, 1920];
 let fixtures = "";
 let context: BrowserContext;
@@ -43,7 +43,7 @@ test.beforeAll(async ({ browser }: { browser: Browser }) => {
   page.on("request", (request: Request) => {
     if (request.method() !== "POST") return;
     const path = new URL(request.url()).pathname;
-    if (/\/(summaries|summary|quizzes)$/.test(path)) posts.push({ path, body: request.postDataJSON() });
+    if (/\/(summaries|summary)$/.test(path)) posts.push({ path, body: request.postDataJSON() });
   });
 });
 
@@ -70,7 +70,7 @@ test("WS-E2E-01 every eligible material has a visible checkbox; preview and sele
   await expect(page.getByRole("region", { name: "lecture-notes.pdf" })).toBeVisible();
   await expect(page.getByTestId("workspace-count")).toHaveText("0 of 4 files selected");
   // select two from the keyboard
-  await box(page, "quiz-notes.pdf").focus();
+  await box(page, "study-notes.pdf").focus();
   await page.keyboard.press("Space");
   await box(page, "lecture-notes.pdf").focus();
   await page.keyboard.press("Space");
@@ -95,7 +95,7 @@ test("WS-E2E-01b at 360 px the checked-files bar is pinned to the bottom of the 
     await page.reload();
     await expect(page.getByRole("heading", { level: 1, name: COURSE })).toBeVisible();
     await page.waitForTimeout(500); // the 300 ms page entrance has finished
-    await box(page, "quiz-notes.pdf").check();
+    await box(page, "study-notes.pdf").check();
     const bar = page.getByTestId("batch-bar");
     await expect(bar).toHaveAttribute("data-open", "true");
     await page.waitForTimeout(400); // after the page entrance animation
@@ -105,7 +105,7 @@ test("WS-E2E-01b at 360 px the checked-files bar is pinned to the bottom of the 
     });
     expect(Math.round(rect.bottom)).toBe(rect.vh);
     await expect(bar.getByRole("button", { name: "Create summary" })).toBeInViewport();
-    await box(page, "quiz-notes.pdf").uncheck();
+    await box(page, "study-notes.pdf").uncheck();
     await expect(bar).toHaveAttribute("data-open", "false");
   } finally {
     await page.setViewportSize({ width: 1440, height: 900 });
@@ -115,7 +115,7 @@ test("WS-E2E-01b at 360 px the checked-files bar is pinned to the bottom of the 
 
 test("WS-E2E-02 Create combined summary from the workspace sends exactly the two checked ids and opens a working summary", async () => {
   test.setTimeout(180_000);
-  await box(page, "quiz-notes.pdf").check();
+  await box(page, "study-notes.pdf").check();
   await box(page, "handout.docx").check();
   const card = page.getByTestId("selection-card");
   await expect(card.getByRole("heading", { name: "2 files selected" })).toBeVisible();
@@ -127,34 +127,28 @@ test("WS-E2E-02 Create combined summary from the workspace sends exactly the two
   const ids = (sent[0]!.body as { document_ids: string[] }).document_ids;
   expect(ids).toHaveLength(2);
   await expect(page.getByText("Every statement links to the file and page it came from. Sections are grouped by file.")).toBeVisible({ timeout: 120_000 });
-  for (const name of ["quiz-notes.pdf", "handout.docx"]) await expect(page.getByRole("link", { name: `Open ${name}` })).toBeVisible();
+  for (const name of ["study-notes.pdf", "handout.docx"]) await expect(page.getByRole("link", { name: `Open ${name}` })).toBeVisible();
   await page.reload();
   await expect(page.getByText("Combined summary")).toBeVisible();
   await expect(page.getByText("Every statement links to the file and page it came from. Sections are grouped by file.")).toBeVisible();
 });
 
-test("WS-E2E-03 Create quiz from the workspace: the quiz page starts with the checked files and the quiz lists them", async () => {
-  test.setTimeout(180_000);
+test("WS-E2E-03 simplified edition: the workspace offers no quiz or mastery action and the removed pages are gone", async () => {
+  test.setTimeout(120_000);
   await page.goto(workspaceUrl);
-  await box(page, "quiz-notes.pdf").check();
-  await box(page, "lecture-notes.pdf").check();
-  await page.getByTestId("selection-card").getByRole("button", { name: "Create quiz" }).click();
-  await expect(page).toHaveURL(/\/quizzes\?from=workspace$/);
-  await expect(page.getByRole("checkbox", { name: "quiz-notes.pdf" })).toBeChecked();
-  await expect(page.getByRole("checkbox", { name: "lecture-notes.pdf" })).toBeChecked();
-  await expect(page.getByRole("checkbox", { name: "damaged.pdf, Processing failed" })).toBeDisabled();
-  await page.getByLabel("Number of questions").fill("6");
-  posts.length = 0;
-  await page.getByRole("button", { name: "Create quiz from 2 files" }).click();
-  await expect(page).toHaveURL(/\/quizzes\/[0-9a-f-]{36}$/);
-  const sent = posts.filter((p) => p.path.endsWith("/quizzes"));
-  expect(sent).toHaveLength(1);
-  expect((sent[0]!.body as { document_ids: string[] }).document_ids).toHaveLength(2); // never the failed file
-  await expect(page.getByRole("button", { name: "Start quiz" })).toBeVisible({ timeout: 120_000 });
-  const sources = page.locator("p", { hasText: "2 SOURCE FILES:" });
-  await expect(sources).toContainText("quiz-notes.pdf");
-  await expect(sources).toContainText("lecture-notes.pdf");
-  await expect(sources).not.toContainText("damaged.pdf");
+  await box(page, "study-notes.pdf").check();
+  const card = page.getByTestId("selection-card");
+  await expect(card.getByRole("button", { name: "Ask selected materials" })).toBeVisible();
+  await expect(card.getByRole("button", { name: /quiz/i })).toHaveCount(0);
+  await expect(page.getByRole("link", { name: /quiz|mastery/i })).toHaveCount(0);
+  await box(page, "study-notes.pdf").uncheck();
+  // Plain HTTP requests, not page navigations: a full page load restores the session through the rotating refresh
+  // token, and four of them in a row would spend the user's refresh allowance for the tests that follow.
+  const missing = "00000000-0000-4000-8000-000000000000";
+  for (const path of [`${workspaceUrl}/quizzes`, `${workspaceUrl}/mastery`, `/quizzes/${missing}`, `/attempts/${missing}/review`]) {
+    const response = await page.request.get(path, { maxRedirects: 0 });
+    expect(response.status(), path).toBe(404);
+  }
 });
 
 test("WS-E2E-04 single file, no summary yet: Create summary (never Open summary) → wait → open → reload still loads", async () => {

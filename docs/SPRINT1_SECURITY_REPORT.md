@@ -1,5 +1,7 @@
 # Sprint 1: Security and Resilience Report
 
+> **Simplified edition (2026-12-11).** This repository now keeps only *Ask your materials* (grounded chat with citations) and *Summaries*, with the accounts, courses, upload, processing and indexing they need. Quiz generation and taking, attempts and grading, topics, mastery and personalized practice were removed (code, routes, screens, tests; tables dropped by migration `0012_remove_quiz_mastery`). This document is kept as a record: where it describes those features, it describes the original full edition. Current state: [`README.md`](../README.md).
+
 **Closeout (2026-11-29):** Sprint 1 is complete for the local and demo scope: six commits on `post-eval-quality`,
 CI green. This report is the historical record of the assessment; its findings and measurements are unchanged. The
 production hardening it leaves open (sections 3 and 12) is tracked as PFW-01..PFW-08 in

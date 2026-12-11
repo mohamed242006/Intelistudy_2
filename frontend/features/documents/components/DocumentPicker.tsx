@@ -35,7 +35,7 @@ function statusOf(doc: Pick<DocumentOut, "status" | "error_code">): { label: str
 }
 
 /**
- * Reusable file selection for Summary and Quiz. Every file of the course is listed; only ready ones can be chosen.
+ * File selection for summaries. Every file of the course is listed; only ready ones can be chosen.
  * "Select all ready files" is a tri-state checkbox (checked / unchecked / indeterminate) that never selects a disabled
  * file. Selection order is the reader's order. File names keep their extension visible and truncate the stem; the full
  * name is the checkbox's accessible name. The selected count is announced politely.

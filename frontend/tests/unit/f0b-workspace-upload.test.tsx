@@ -51,7 +51,6 @@ describe("GF0B-10 Course Workspace", () => {
       .on(`GET /courses/${COURSE_ID}`, () => json(200, course()))
       .on(DOCS, () => json(200, page([ready, busy, broken], 100)))
       .on(`GET /courses/${COURSE_ID}/summaries`, () => json(200, page([])))
-      .on(`GET /courses/${COURSE_ID}/quizzes`, () => json(200, page([])))
       .on(`GET /documents/${ready.id}/summary`, () => json(200, { document_id: ready.id, status: "ready", pending: false, error_code: null, sections: [], citations: [], warnings: [], grounding: null, chunk_count: 1, model: "m", generated_at: "2026-11-25T10:00:00Z" }));
     workspace();
     expect(await screen.findByRole("heading", { level: 1, name: "Queueing Theory" })).toBeVisible();
@@ -71,10 +70,9 @@ describe("GF0B-10 Course Workspace", () => {
     expect(within(details).getByText("48")).toBeVisible();
     expect(within(details).getByRole("button", { name: "Download" })).toBeVisible();
     expect(within(details).queryByRole("button", { name: "Retry" })).toBeNull();
-    // Sprint 3: a link to the mastery dashboard, never a mastery number on the workspace.
-    expect(document.body.textContent).not.toMatch(/mastery[: ]+\d|\d+\s*%\s*mastery|Topics found|OCR/i);
-    expect(screen.getByRole("link", { name: "Mastery" })).toHaveAttribute("href", expect.stringMatching(/\/courses\/[^/]+\/mastery$/));
-    expect(within(details).getByRole("link", { name: "Generate quiz" })).toHaveAttribute("href", `/courses/${COURSE_ID}/quizzes?document=${ready.id}`);
+    // simplified edition: only Ask your materials and Summary; no quiz, mastery or practice entry point
+    expect(document.body.textContent).not.toMatch(/mastery|quiz|practice|Topics found|OCR/i);
+    expect(screen.queryByRole("link", { name: /Mastery|quiz/i })).toBeNull();
     expect(screen.getByRole("link", { name: "Ask your materials" })).toHaveAttribute("href", `/courses/${COURSE_ID}/chat`);
     // a summary exists, so (and only then) the panel offers to open it
     expect(await within(details).findByRole("link", { name: "Open summary" })).toHaveAttribute("href", `/courses/${COURSE_ID}/documents/${ready.id}/summary`);
@@ -151,7 +149,7 @@ describe("GF0B-13 delete course", () => {
     expect(await screen.findByTestId("workspace-count")).toHaveTextContent("0 of 2 files selected");
     await userEvent.click(screen.getByRole("button", { name: "Delete course" }));
     const dialog = screen.getByRole("dialog", { name: "Delete this course?" });
-    expect(dialog).toHaveAccessibleDescription("This removes 2 files, their summaries, chat history and quiz results. This can’t be undone.");
+    expect(dialog).toHaveAccessibleDescription("This removes 2 files, their summaries and chat history. This can’t be undone.");
     expect(within(dialog).getByRole("button", { name: "Cancel" })).toHaveFocus();
     expect(backend.count(`DELETE /courses/${COURSE_ID}`)).toBe(0);
     await userEvent.click(within(dialog).getByRole("button", { name: "Delete course" }));

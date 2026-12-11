@@ -7,7 +7,7 @@ Writes into the directory given as the only argument:
   blank.pdf           valid PDF without any text             -> failed / no_text   (UI "Empty")
   damaged.pdf         PDF signature, unreadable body         -> failed / corrupted (UI "Failed", Retry)
   hostile.pdf         valid text PDF, uploaded under a hostile file name by the test
-  quiz-notes.pdf      eight distinct facts, each with a word no other sentence uses (F2 quizzes); the last one also
+  study-notes.pdf     eight distinct facts, each with a word no other sentence uses; the last one also
                       carries prompt-injection and markup text
   large-lecture.pptx  valid PowerPoint over 10 MB (incompressible images): the Next.js proxy must forward it whole
   renamed-video.pptx  not a PowerPoint (an MP4 header) under a .pptx name: refused in the browser, never uploaded
@@ -43,7 +43,7 @@ HOSTILE = (
 )
 
 
-QUIZ_FACTS = (
+STUDY_FACTS = (
     "Little's Law links average queue length with throughput and sojourn time. "
     "A stable queue requires server utilisation strictly below one. "
     "Kendall notation describes a queueing system with three symbols. "
@@ -109,7 +109,7 @@ def main(target: Path) -> None:
     target.mkdir(parents=True, exist_ok=True)
     (target / "lecture-notes.pdf").write_bytes(pdf(wrap("Lecture notes. " + SENTENCES * 6)))
     (target / "hostile.pdf").write_bytes(pdf(wrap("Hostile name fixture. " + SENTENCES * 4)))
-    (target / "quiz-notes.pdf").write_bytes(pdf(wrap(QUIZ_FACTS)))
+    (target / "study-notes.pdf").write_bytes(pdf(wrap(STUDY_FACTS)))
     (target / "hostile-text.pdf").write_bytes(pdf(wrap(HOSTILE + SENTENCES * 3)))
     (target / "flaky-summary.pdf").write_bytes(pdf(wrap("Flakysummary notes. " + SENTENCES * 2)))
     (target / "blank.pdf").write_bytes(pdf([]))

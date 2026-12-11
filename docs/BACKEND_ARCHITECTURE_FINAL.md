@@ -1,5 +1,7 @@
 # IntelliStudy Backend: Final Architecture
 
+> **Simplified edition (2026-12-11).** This repository now keeps only *Ask your materials* (grounded chat with citations) and *Summaries*, with the accounts, courses, upload, processing and indexing they need. Quiz generation and taking, attempts and grading, topics, mastery and personalized practice were removed (code, routes, screens, tests; tables dropped by migration `0012_remove_quiz_mastery`). This document is kept as a record: where it describes those features, it describes the original full edition. Current state: [`README.md`](../README.md).
+
 **For:** graduation-project reviewers. **State:** backend vertical slice, milestones M0-M5 complete and approved
 (2026-11-25), branch `post-eval-quality`, last green CI run #13 (commit `8f7404d`).
 **Companion documents:** [`backend_security_contract.md`](backend_security_contract.md) (the security rules, cited
@@ -417,10 +419,10 @@ Manual evidence with the real DeepSeek provider (M4 section 2.12, M5 section 2.1
   web release.
 * **Quality** (M6): repair split words at ingestion (F-M4-07); fewer valid questions dropped; question flagging.
 * **Mastery (Sprint 2):** course topics, topic aliases, `quiz_questions.topic_id` and immutable `mastery_events`
-  (migration 0010), scored on read by `mastery_v1`; formative only ([`MASTERY_MODEL.md`](MASTERY_MODEL.md)).
+  (migration 0010), scored on read by `mastery_v1`; formative only (`MASTERY_MODEL.md` (removed in the simplified edition)).
 * **By design:** no short-answer or essay questions, no adaptive exams, no AI-based grading (team decision T-6).
   An amendment allowing formative personalized practice quizzes after the mastery model exists is proposed, not
-  accepted: [`TEAM_DECISION_T-7.md`](TEAM_DECISION_T-7.md).
+  accepted: `TEAM_DECISION_T-7.md` (removed in the simplified edition).
 * **Feature sprints** (planned, not started except where noted): security and resilience, mastery data model,
   adaptive learning UX, audio MVP. Status per item: [`README.md`](../README.md#roadmap).
 

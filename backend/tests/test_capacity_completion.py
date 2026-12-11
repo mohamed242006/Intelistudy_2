@@ -27,7 +27,7 @@ from backend.app.core.capacity import TokenBucketLimiter
 from backend.app.core.metrics import REGISTRY
 from backend.app.core.observability import LoopLagSampler, capacity_config, instrument_engine
 from backend.app.core.ratelimit import InMemoryRateLimiter, Limit, client_ip_from_scope, limit_key
-from backend.app.db.models import Course, Document, GenerationJob, JobStatus, ProcessingJob, Quiz
+from backend.app.db.models import Course, Document, GenerationJob, JobStatus, ProcessingJob
 from backend.app.db.session import create_db_engine
 from backend.app.main import create_app
 from backend.app.providers.openai_compatible import DeepSeekProvider
@@ -35,10 +35,19 @@ from backend.app.services.documents import QUEUE_FULL_RETRY_AFTER_SECONDS
 from backend.tests import m2_fixtures as fx
 from backend.tests.helpers import make_settings
 from backend.tests.m1_base import M1Case
-from backend.tests.m4_base import FACTS
-from backend.tests.m5_base import M5Case
+from backend.tests.m4_base import FACTS, M4Case, summary_reply
 
 UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-")
+
+
+class TwoDeckCase(M4Case):
+    """M4's users, courses and pipeline plus two processed decks in A's course and a summary model."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.doc_cells = self.deck(self.a, self.a_token, self.a_course, "cells.pptx", [FACTS[0], FACTS[1]])
+        self.doc_nerves = self.deck(self.a, self.a_token, self.a_course, "nerves.pptx", [FACTS[2], FACTS[3]])
+        self.use(summary_reply)
 
 
 class Clock:
@@ -276,16 +285,19 @@ class ObservabilityTests(M1Case):
 
 
 # --------------------------------------------------------------------------------- jobs and deadlines
-class JobLifecycleTests(M5Case):
+class JobLifecycleTests(TwoDeckCase):
     def settings_overrides(self) -> dict[str, Any]:
         return {**super().settings_overrides(), "generation_queue_max_wait_seconds": 600,
                 "processing_queue_max_wait_seconds": 600}
 
-    def queue_quiz(self) -> str:
-        response = self.a.post(f"/api/v1/courses/{self.a_course}/quizzes", headers=self.bearer(self.a_token),
-                               json={"question_count": 5, "document_ids": [self.doc_cells]})
+    def queue_summary(self, document_id: str | None = None, **body: Any) -> str:
+        document_id = document_id or self.doc_cells
+        response = self.post_summary(self.a, self.a_token, document_id, **body)
         self.assertEqual(response.status_code, 202, response.text)
-        return str(response.json()["id"])
+        return document_id
+
+    def summary_view(self, document_id: str) -> dict[str, Any]:
+        return dict(self.get_summary(self.a, self.a_token, document_id).json())
 
     def age_jobs(self, model: Any, seconds: float) -> None:
         with self.db() as session:
@@ -294,75 +306,72 @@ class JobLifecycleTests(M5Case):
             session.commit()
 
     def test_comp_17_admitted_started_completed_with_queue_wait_and_execution(self) -> None:
-        admitted = REGISTRY.value("jobs_admitted_total", kind="quiz")
-        started = REGISTRY.value("jobs_started_total", kind="quiz")
-        done = REGISTRY.value("jobs_finished_total", kind="quiz", outcome="completed")
-        waits, runs = REGISTRY.count("job_queue_wait_ms", kind="quiz"), REGISTRY.count("job_execution_ms", kind="quiz")
-        self.queue_quiz()
+        admitted = REGISTRY.value("jobs_admitted_total", kind="summary")
+        started = REGISTRY.value("jobs_started_total", kind="summary")
+        done = REGISTRY.value("jobs_finished_total", kind="summary", outcome="completed")
+        waits, runs = REGISTRY.count("job_queue_wait_ms", kind="summary"), REGISTRY.count("job_execution_ms", kind="summary")
+        self.queue_summary()
         self.generate()
-        self.assertEqual(REGISTRY.value("jobs_admitted_total", kind="quiz"), admitted + 1)
-        self.assertEqual(REGISTRY.value("jobs_started_total", kind="quiz"), started + 1)
-        self.assertEqual(REGISTRY.value("jobs_finished_total", kind="quiz", outcome="completed"), done + 1)
-        self.assertEqual(REGISTRY.count("job_queue_wait_ms", kind="quiz"), waits + 1)
-        self.assertEqual(REGISTRY.count("job_execution_ms", kind="quiz"), runs + 1)
+        self.assertEqual(REGISTRY.value("jobs_admitted_total", kind="summary"), admitted + 1)
+        self.assertEqual(REGISTRY.value("jobs_started_total", kind="summary"), started + 1)
+        self.assertEqual(REGISTRY.value("jobs_finished_total", kind="summary", outcome="completed"), done + 1)
+        self.assertEqual(REGISTRY.count("job_queue_wait_ms", kind="summary"), waits + 1)
+        self.assertEqual(REGISTRY.count("job_execution_ms", kind="summary"), runs + 1)
 
     def test_comp_18_a_failed_job_records_exactly_one_failed_outcome(self) -> None:
         self.use(["__error__"])  # the provider fails every call
-        outcomes = {o: REGISTRY.value("jobs_finished_total", kind="quiz", outcome=o)
+        outcomes = {o: REGISTRY.value("jobs_finished_total", kind="summary", outcome=o)
                     for o in ("completed", "failed", "timed_out", "cancelled")}
-        self.queue_quiz()
+        self.queue_summary()
         self.generate()
-        after = {o: REGISTRY.value("jobs_finished_total", kind="quiz", outcome=o) for o in outcomes}
+        after = {o: REGISTRY.value("jobs_finished_total", kind="summary", outcome=o) for o in outcomes}
         self.assertEqual({o: after[o] - outcomes[o] for o in outcomes},
                          {"completed": 0, "failed": 1, "timed_out": 0, "cancelled": 0})
 
     def test_comp_19_a_job_past_its_deadline_times_out_and_makes_no_further_call(self) -> None:
         self.settings.generation_job_timeout_seconds = 0.0001
-        timed_out = REGISTRY.value("jobs_finished_total", kind="quiz", outcome="timed_out")
+        timed_out = REGISTRY.value("jobs_finished_total", kind="summary", outcome="timed_out")
         llm = self.app.state.ai._provider
         calls = len(getattr(llm, "calls", []))
-        quiz_id = self.queue_quiz()
+        document_id = self.queue_summary()
         time.sleep(0.01)
         self.generate()
-        with self.db() as session:
-            quiz = session.get_one(Quiz, quiz_id)
-            self.assertEqual((quiz.status, quiz.error_code), ("failed", "generation_timeout"))
-        self.assertEqual(REGISTRY.value("jobs_finished_total", kind="quiz", outcome="timed_out"), timed_out + 1)
+        view = self.summary_view(document_id)
+        self.assertEqual((view["status"], view["error_code"]), ("failed", "generation_timeout"))
+        self.assertEqual(REGISTRY.value("jobs_finished_total", kind="summary", outcome="timed_out"), timed_out + 1)
         self.assertEqual(len(getattr(llm, "calls", [])), calls)  # no provider call after the deadline
 
     def test_comp_20_an_expired_queued_job_never_starts_and_polling_sees_queue_expired(self) -> None:
         llm = self.app.state.ai._provider
         calls = len(getattr(llm, "calls", []))
-        started = REGISTRY.value("jobs_started_total", kind="quiz")
-        timed_out = REGISTRY.value("jobs_finished_total", kind="quiz", outcome="timed_out")
-        quiz_id = self.queue_quiz()
+        started = REGISTRY.value("jobs_started_total", kind="summary")
+        timed_out = REGISTRY.value("jobs_finished_total", kind="summary", outcome="timed_out")
+        document_id = self.queue_summary()
         self.age_jobs(GenerationJob, 601)
         self.generate()
-        quiz = self.a.get(f"/api/v1/quizzes/{quiz_id}", headers=self.bearer(self.a_token)).json()
-        self.assertEqual((quiz["status"], quiz["error_code"]), ("failed", "queue_expired"))
+        view = self.summary_view(document_id)
+        self.assertEqual((view["status"], view["error_code"]), ("failed", "queue_expired"))
         with self.db() as session:
-            job = session.scalars(select(GenerationJob).where(GenerationJob.quiz_id == quiz_id)).one()
+            job = session.scalars(select(GenerationJob).where(GenerationJob.document_id == document_id)).one()
             self.assertEqual((job.status, job.error_code, job.started_at), ("failed", "queue_expired", None))
         self.assertEqual(len(getattr(llm, "calls", [])), calls)  # never called the provider
-        self.assertEqual(REGISTRY.value("jobs_started_total", kind="quiz"), started)  # never started
-        self.assertEqual(REGISTRY.value("jobs_finished_total", kind="quiz", outcome="timed_out"), timed_out + 1)
+        self.assertEqual(REGISTRY.value("jobs_started_total", kind="summary"), started)  # never started
+        self.assertEqual(REGISTRY.value("jobs_finished_total", kind="summary", outcome="timed_out"), timed_out + 1)
         self.generate()  # a second pass changes nothing: one terminal state
-        self.assertEqual(REGISTRY.value("jobs_finished_total", kind="quiz", outcome="timed_out"), timed_out + 1)
-        again = self.a.post(f"/api/v1/quizzes/{quiz_id}/regenerate", headers=self.bearer(self.a_token))
+        self.assertEqual(REGISTRY.value("jobs_finished_total", kind="summary", outcome="timed_out"), timed_out + 1)
+        again = self.post_summary(self.a, self.a_token, document_id)
         self.assertEqual(again.status_code, 202)  # a safe retry is admitted normally
         self.generate()
-        self.assertEqual(self.a.get(f"/api/v1/quizzes/{quiz_id}", headers=self.bearer(self.a_token)).json()["status"],
-                         "ready")
+        self.assertEqual(self.summary_view(document_id)["status"], "ready")
 
     def test_comp_21_a_job_within_its_wait_limit_runs_normally(self) -> None:
-        quiz_id = self.queue_quiz()
+        document_id = self.queue_summary()
         self.age_jobs(GenerationJob, 599)
         self.generate()
-        with self.db() as session:
-            self.assertEqual(session.get_one(Quiz, quiz_id).status, "ready")
+        self.assertEqual(self.summary_view(document_id)["status"], "ready")
 
     def test_comp_22_expiry_also_applies_after_a_restart(self) -> None:
-        quiz_id = self.queue_quiz()
+        document_id = self.queue_summary()
         self.age_jobs(GenerationJob, 3600)
         from backend.app.services.generation import GenerationRunner
 
@@ -370,20 +379,20 @@ class JobLifecycleTests(M5Case):
                                  self.app.state.ledger)  # a new process's runner: only the database persists
         self.assertEqual(fresh.expire_queued(), 1)
         with self.db() as session:
-            self.assertEqual(session.get_one(Quiz, quiz_id).error_code, "queue_expired")
+            job = session.scalars(select(GenerationJob).where(GenerationJob.document_id == document_id)).one()
+            self.assertEqual(job.error_code, "queue_expired")
             self.assertEqual(session.scalar(select(func.count()).select_from(GenerationJob)
                                             .where(GenerationJob.status == JobStatus.QUEUED.value)), 0)
 
     def test_comp_23_a_running_job_left_by_a_crash_is_requeued_not_expired(self) -> None:
-        quiz_id = self.queue_quiz()
+        document_id = self.queue_summary()
         with self.db() as session:
             session.execute(update(GenerationJob).values(status=JobStatus.RUNNING.value))
             session.commit()
         runner = self.app.state.generation_runner
         self.assertEqual(runner.recover(), 1)
         self.generate()
-        with self.db() as session:
-            self.assertEqual(session.get_one(Quiz, quiz_id).status, "ready")
+        self.assertEqual(self.summary_view(document_id)["status"], "ready")
 
     def test_comp_24_identical_requests_deduplicate_and_rejections_are_counted(self) -> None:
         dedup = REGISTRY.value("jobs_deduplicated_total", kind="summary")
@@ -395,31 +404,32 @@ class JobLifecycleTests(M5Case):
             self.assertEqual(session.scalar(select(func.count()).select_from(GenerationJob)
                                             .where(GenerationJob.document_id == self.doc_cells)), 1)
         self.settings.max_active_generation_jobs_per_user = 1
-        rejected = REGISTRY.value("jobs_rejected_total", kind="quiz", reason="user_cap")
-        refused = self.a.post(f"/api/v1/courses/{self.a_course}/quizzes", headers=self.bearer(self.a_token),
-                              json={"question_count": 5, "document_ids": [self.doc_cells]})
+        rejected = REGISTRY.value("jobs_rejected_total", kind="summary", reason="user_cap")
+        refused = self.post_summary(self.a, self.a_token, self.doc_nerves)
         self.assertEqual(refused.status_code, 429)
-        self.assertEqual(REGISTRY.value("jobs_rejected_total", kind="quiz", reason="user_cap"), rejected + 1)
+        self.assertEqual(REGISTRY.value("jobs_rejected_total", kind="summary", reason="user_cap"), rejected + 1)
 
     def test_comp_25_one_noisy_user_cannot_delay_another_users_first_job(self) -> None:
         self.settings.max_active_generation_jobs_per_user = 10
-        noisy = [self.queue_quiz() for _ in range(4)]
+        extra = [self.deck(self.a, self.a_token, self.a_course, f"n{i}.pptx", [FACTS[i]]) for i in range(2)]
+        noisy = [self.queue_summary(d) for d in (self.doc_cells, self.doc_nerves, *extra)]
         other_course = self.create_course(self.b_token, "B course")
         doc_b = self.deck(self.b, self.b_token, other_course, "b.pptx", [FACTS[1]])
-        late = self.b.post(f"/api/v1/courses/{other_course}/quizzes", headers=self.bearer(self.b_token),
-                           json={"question_count": 5, "document_ids": [doc_b]}).json()["id"]
+        self.assertEqual(self.post_summary(self.b, self.b_token, doc_b).status_code, 202)
+        late = doc_b
         runner = self.app.state.generation_runner
         finished: list[str] = []
         for _ in range(5):
             runner.run_next()
-            with self.db() as session:
-                for quiz_id in [*noisy, late]:
-                    if session.get_one(Quiz, quiz_id).status != "generating" and quiz_id not in finished:
-                        finished.append(quiz_id)
+            for document_id in [*noisy, late]:
+                client, token = (self.b, self.b_token) if document_id == late else (self.a, self.a_token)
+                status = self.get_summary(client, token, document_id).json()["status"]
+                if status != "generating" and document_id not in finished:
+                    finished.append(document_id)
         self.assertLessEqual(finished.index(late), 1)  # B's only job runs first or second, not fifth
 
 
-class ProcessingLifecycleTests(M5Case):
+class ProcessingLifecycleTests(TwoDeckCase):
     def settings_overrides(self) -> dict[str, Any]:
         return {**super().settings_overrides(), "processing_queue_max_wait_seconds": 600}
 
@@ -449,7 +459,7 @@ class ProcessingLifecycleTests(M5Case):
 
 
 # ------------------------------------------------------------------------------------------- uploads
-class UploadAdmissionTests(M5Case):
+class UploadAdmissionTests(TwoDeckCase):
     def test_comp_27_unauthenticated_uploads_are_refused_before_any_byte_is_stored(self) -> None:
         response = self.client("10.0.0.77").post(f"/api/v1/courses/{self.a_course}/documents",
                                                  files={"files": ("x.pdf", b"%PDF-1.4" + b"0" * 1000)})
@@ -472,7 +482,7 @@ class UploadAdmissionTests(M5Case):
         self.assertEqual(self.incoming_files(), [])  # no temporary file left behind
 
 
-class QueueFullTests(M5Case):
+class QueueFullTests(TwoDeckCase):
     """The per-user processing cap (5 active documents) answers 429 queue_full with one valid Retry-After (contract
     section 9a: exceeding a limit returns 429 with Retry-After), at all three places it is checked."""
 

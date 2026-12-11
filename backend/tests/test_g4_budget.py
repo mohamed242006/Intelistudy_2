@@ -1,7 +1,7 @@
 """M4 release gate 2.3 shared token budget (G4-BUD-*) and 2.4 provider failure handling (G4-PRV-*).
 
-The real ``DeepSeekProvider`` runs over a mocked HTTP transport (no network). The transport builds valid summary, quiz
-or chat replies from the prompt it receives and reports a configurable token usage, or fails on request.
+The real ``DeepSeekProvider`` runs over a mocked HTTP transport (no network). The transport builds valid summary or
+chat replies from the prompt it receives and reports a configurable token usage, or fails on request.
 """
 
 from __future__ import annotations
@@ -16,19 +16,10 @@ from pydantic import SecretStr
 from sqlalchemy import select, update
 
 from ai.answering.models import Message
-from backend.app.db.models import (
-    GenerationJob,
-    JobStatus,
-    LlmUsage,
-    Quiz,
-    QuizAnswerKey,
-    QuizQuestion,
-    Summary,
-)
+from backend.app.db.models import GenerationJob, JobStatus, LlmUsage, Summary
 from backend.app.providers import DeepSeekProvider
-from backend.app.services import quizgen
 from backend.tests.helpers import DEEPSEEK_KEY
-from backend.tests.m4_base import FACTS, M4Case, QuizModel, sentences, sources_of, summary_reply
+from backend.tests.m4_base import FACTS, M4Case, sentences, sources_of, summary_reply
 
 CHAT_Q = "How do mitochondria produce cellular energy?"
 
@@ -44,7 +35,6 @@ class MockDeepSeek:
     def __init__(self, usage: tuple[int, int] = (40, 20)) -> None:
         self.usage = usage
         self.requests: list[httpx.Request] = []
-        self.quiz = QuizModel()
         self.fail: Any = None
         self.before: Callable[[int], None] | None = None
 
@@ -60,9 +50,7 @@ class MockDeepSeek:
         body = json.loads(request.content)
         messages = [Message(m["role"], m["content"]) for m in body["messages"]]
         system = messages[0].content
-        if system == quizgen.SYSTEM_PROMPT:
-            content = self.quiz(messages)
-        elif "study summary" in system:
+        if "study summary" in system:
             content = summary_reply(messages)
         else:
             content = chat_reply(messages)
@@ -103,13 +91,12 @@ class SharedBudgetTests(ProviderCase):
     def settings_overrides(self) -> dict[str, Any]:
         return {**super().settings_overrides(), "llm_daily_token_budget": 20_000}
 
-    def test_g4_bud_01_one_budget_for_chat_summaries_and_quizzes(self) -> None:
+    def test_g4_bud_01_one_budget_for_chat_and_summaries(self) -> None:
         for _ in range(3):
             self.assertEqual(self.chat(self.a, self.a_token, self.a_course).status_code, 201)
         calls, jobs = len(self.mock.requests), self.jobs()
         with self.assertLogs("intellistudy.security", level="WARNING"):
             self.assert_budget_429(self.post_summary(self.a, self.a_token, self.doc_a))
-            self.assert_budget_429(self.post_quiz(self.a, self.a_token, self.a_course, question_count=5))
         self.assertEqual((len(self.mock.requests), self.jobs()), (calls, jobs))
         doc_b = self.deck(self.b, self.b_token, self.b_course, "cells.pptx")  # the reverse order, for B
         for regenerate in (False, True, True):
@@ -118,7 +105,6 @@ class SharedBudgetTests(ProviderCase):
         calls = len(self.mock.requests)
         with self.assertLogs("intellistudy.security", level="WARNING"):
             self.assert_budget_429(self.chat(self.b, self.b_token, self.b_course))
-            self.assert_budget_429(self.post_quiz(self.b, self.b_token, self.b_course, question_count=5))
         self.assertEqual(len(self.mock.requests), calls)
 
     def test_g4_bud_05_per_user_and_reset_at_the_next_utc_day(self) -> None:
@@ -128,7 +114,6 @@ class SharedBudgetTests(ProviderCase):
             self.assert_budget_429(self.post_summary(self.a, self.a_token, self.doc_a))
         doc_b = self.deck(self.b, self.b_token, self.b_course, "cells.pptx")
         self.assertEqual(self.post_summary(self.b, self.b_token, doc_b).status_code, 202)
-        self.assertEqual(self.post_quiz(self.b, self.b_token, self.b_course, question_count=5).status_code, 202)
         self.assertEqual(self.chat(self.b, self.b_token, self.b_course).status_code, 201)
         self.clock.advance(days=1)
         fresh = self.login(self.client("10.90.0.1"), "a@example.org")
@@ -182,12 +167,10 @@ class NoRefundTests(ProviderCase):
         conversation = self.conversation(self.a, self.a_token, self.a_course)
         self.ask_ok(self.a, self.a_token, conversation, CHAT_Q)
         self.summary_ok(self.a, self.a_token, self.doc_a)
-        quiz = self.quiz_ok(self.a, self.a_token, self.a_course, question_count=5)
         spent = self.usage(self.a_id)
         self.assertGreater(spent, 0)
         steps = [
             lambda: self.a.delete(f"/api/v1/conversations/{conversation}", headers=self.bearer(self.a_token)),
-            lambda: self.a.delete(f"/api/v1/quizzes/{quiz['id']}", headers=self.bearer(self.a_token)),
             lambda: self.a.delete(f"/api/v1/documents/{self.doc_a}", headers=self.bearer(self.a_token)),  # + summary
             lambda: self.a.delete(f"/api/v1/courses/{self.a_course}", headers=self.bearer(self.a_token)),
         ]
@@ -213,30 +196,19 @@ class RateLimitTests(ProviderCase):
             limited = self.post_summary(self.a, self.a_token, self.doc_a, regenerate=True)
         self.assertEqual(limited.status_code, 429)
         self.assertRegex(limited.headers["retry-after"], r"^\d+$")
-        for _ in range(5):
-            self.assertEqual(self.post_quiz(self.a, self.a_token, self.a_course, question_count=5).status_code, 202)
-            self.generate()  # finished: the per-user active-job cap (3, capacity sprint) is not what this tests
-        with self.assertLogs("intellistudy.security", level="WARNING"):
-            limited = self.post_quiz(self.a, self.a_token, self.a_course, question_count=5)
-        self.assertEqual(limited.status_code, 429)
-        self.assertRegex(limited.headers["retry-after"], r"^\d+$")
 
 
 class LedgerTests(ProviderCase):
     def test_g4_bud_07_one_row_per_call_without_content(self) -> None:
         self.ask_ok(self.a, self.a_token, self.conversation(self.a, self.a_token, self.a_course), CHAT_Q)
         self.summary_ok(self.a, self.a_token, self.doc_a)
-        self.quiz_ok(self.a, self.a_token, self.a_course, question_count=5)
-        self.mock.fail = reply("not json at all")  # answered by the provider, unusable for us: still counted
-        self.quiz_ok(self.a, self.a_token, self.a_course, question_count=5)
         with self.db() as session:
             rows = list(session.scalars(select(LlmUsage).where(LlmUsage.owner_id == self.a_id)))
-            keys = [(k.evidence, *k.rationales) for k in session.scalars(select(QuizAnswerKey))]
         self.assertEqual(len(rows), len(self.mock.requests))
-        self.assertEqual({r.feature for r in rows}, {"chat", "summary", "quiz"})
+        self.assertEqual({r.feature for r in rows}, {"chat", "summary"})
         self.assertTrue(all((r.prompt_tokens, r.completion_tokens) == (40, 20) for r in rows))
         dump = " ".join(f"{r.feature} {r.model} {r.owner_id}" for r in rows)
-        for text in ("Mitochondria", "Photosynthesis", *[t for k in keys for t in k if t]):
+        for text in ("Mitochondria", "Photosynthesis", *FACTS):
             self.assertNotIn(text, dump)
 
 
@@ -274,17 +246,6 @@ class ProviderFailureTests(ProviderCase):
         self.assertEqual((failed["status"], failed["sections"]), ("failed", []))
         self.assertEqual(self.count(Summary, Summary.document_id == fresh), 0)
 
-    def test_g4_prv_02_quiz_job_failures(self) -> None:
-        for name, failure in FAILURES.items():
-            with self.subTest(failure=name):
-                self.mock.fail = failure
-                with self.assertLogs(level="WARNING"):
-                    quiz = self.quiz_ok(self.a, self.a_token, self.a_course, question_count=5)
-                self.assertEqual((quiz["status"], quiz["error_code"], quiz["questions"]),
-                                 ("failed", "llm_unavailable", []))
-                self.assertEqual(self.keys(quiz["id"]), [])
-                self.assertEqual(self.questions(quiz["id"]), [])
-
     def test_g4_prv_03_a_failed_map_call_fails_the_whole_summary(self) -> None:
         self.app.state.settings.summary_batch_tokens = 200
         doc = self.deck(self.a, self.a_token, self.a_course, "long.pptx", [f"{f} {f}" for f in FACTS])
@@ -297,45 +258,20 @@ class ProviderFailureTests(ProviderCase):
         self.assertEqual(self.count(Summary, Summary.document_id == doc), 0)
         self.assertEqual(self.count(LlmUsage, LlmUsage.feature == "summary"), 1)  # the successful call is recorded
 
-    def test_g4_prv_04_malformed_quiz_output(self) -> None:
-        good = json.loads(QuizModel()([Message("system", ""), Message("user", "Write 2 questions. <source id=\"S1\" "
-                                                                                 f"file=\"x\">\n{FACTS[0]}\n</source>")]))
-        cases = {"not-json": "Here are your questions!", "wrong-schema": json.dumps({"items": good["questions"]}),
-                 "extra-field": json.dumps({**good, "answers": "B"}), "list": json.dumps(good["questions"])}
-        planned, _ = quizgen.plan(5, self.app.state.settings.quiz_batch_questions)
-        for name, content in cases.items():
-            with self.subTest(case=name):
-                before = len(self.mock.requests)
-                self.mock.fail = reply(content)
-                quiz = self.quiz_ok(self.a, self.a_token, self.a_course, question_count=5)
-                self.assertEqual((quiz["status"], quiz["error_code"]), ("failed", "insufficient_material"))
-                self.assertLessEqual(len(self.mock.requests) - before, planned + 1)  # at most one top-up
-                self.assertEqual(self.keys(quiz["id"]), [])
-        for blank in (None, "", "  "):  # thinking-only / blank: a provider failure (F-M3-04)
-            with self.subTest(content=blank):
-                self.mock.fail = httpx.Response(200, json={"choices": [{"message": {
-                    "content": blank, "reasoning_content": "secret chain of thought"}}]})
-                with self.assertLogs(level="WARNING"):
-                    quiz = self.quiz_ok(self.a, self.a_token, self.a_course, question_count=5)
-                self.assertEqual((quiz["status"], quiz["error_code"], quiz["questions"]),
-                                 ("failed", "llm_unavailable", []))
-
     def test_g4_prv_05_no_provider_configured(self) -> None:
         self.summary_ok(self.a, self.a_token, self.doc_a)
-        quiz = self.quiz_ok(self.a, self.a_token, self.a_course, question_count=5)
         conversation = self.conversation(self.a, self.a_token, self.a_course)
         self.ask_ok(self.a, self.a_token, conversation, CHAT_Q)
         self.app.state.ai._provider = None
         jobs = self.jobs()
         for response in (self.post_summary(self.a, self.a_token, self.doc_a, regenerate=True),
-                         self.post_quiz(self.a, self.a_token, self.a_course, question_count=5),
-                         self.a.post(f"/api/v1/quizzes/{quiz['id']}/regenerate", headers=self.bearer(self.a_token))):
+                         self.a.post(f"/api/v1/courses/{self.a_course}/summaries", headers=self.bearer(self.a_token),
+                                     json={"document_ids": [self.doc_a]})):
             self.assertEqual(response.status_code, 503, response.text)
             self.assertEqual(response.json()["type"], "about:blank#llm_unavailable")
         self.assertEqual(self.jobs(), jobs)
         h = self.bearer(self.a_token)
         self.assertEqual(self.get_summary(self.a, self.a_token, self.doc_a).json()["status"], "ready")
-        self.assertEqual(self.get_quiz(self.a, self.a_token, quiz["id"]).json()["status"], "ready")
         self.assertEqual(self.a.get(f"/api/v1/courses/{self.a_course}/documents", headers=h).status_code, 200)
         self.assertEqual(len(self.a.get(f"/api/v1/conversations/{conversation}", headers=h).json()["messages"]), 1)
         self.assertEqual(self.client().get("/api/v1/health").status_code, 200)
@@ -344,15 +280,12 @@ class ProviderFailureTests(ProviderCase):
         body = {"error": {"message": f"Invalid key {DEEPSEEK_KEY}; trace at /srv/deepseek/gw.py:42"}}
         self.mock.fail = httpx.Response(401, json=body)
         with self.assertLogs(level="DEBUG") as logs:
-            responses = [self.post_summary(self.a, self.a_token, self.doc_a),
-                         self.post_quiz(self.a, self.a_token, self.a_course, question_count=5)]
+            responses = [self.post_summary(self.a, self.a_token, self.doc_a)]
             self.generate()
-            responses += [self.get_summary(self.a, self.a_token, self.doc_a),
-                          self.get_quiz(self.a, self.a_token, responses[1].json()["id"])]
+            responses += [self.get_summary(self.a, self.a_token, self.doc_a)]
         stored = []
         with self.db() as session:
             stored += [f"{j.error_code}" for j in session.scalars(select(GenerationJob))]
-            stored += [f"{q.error_code} {q.notice}" for q in session.scalars(select(Quiz))]
         for leak in (DEEPSEEK_KEY, "/srv/deepseek", "Invalid key"):
             for response in responses:
                 self.assertNotIn(leak, response.text)
@@ -361,22 +294,19 @@ class ProviderFailureTests(ProviderCase):
 
     def test_g4_prv_07_interrupted_jobs_recover_cleanly(self) -> None:
         self.post_summary(self.a, self.a_token, self.doc_a)
-        quiz_id = self.post_quiz(self.a, self.a_token, self.a_course, question_count=5).json()["id"]
-        with self.db() as session:  # a crash left both jobs "running"
+        with self.db() as session:  # a crash left the job "running"
             session.execute(update(GenerationJob).values(status=JobStatus.RUNNING.value))
             session.commit()
         self.assertEqual(self.generate(), 0)  # nothing is queued, nothing half-written is visible
         during = self.get_summary(self.a, self.a_token, self.doc_a).json()
         self.assertEqual((during["status"], during["sections"]), ("generating", []))
-        self.assertEqual(self.get_quiz(self.a, self.a_token, quiz_id).json()["questions"], [])
-        self.assertEqual(self.app.state.generation_runner.recover(), 2)
-        self.assertEqual(self.generate(), 2)
+        self.assertEqual(self.app.state.generation_runner.recover(), 1)
+        self.assertEqual(self.generate(), 1)
         self.assertEqual(self.get_summary(self.a, self.a_token, self.doc_a).json()["status"], "ready")
-        self.assertEqual(self.get_quiz(self.a, self.a_token, quiz_id).json()["status"], "ready")
         with self.db() as session:
             states = {j.status for j in session.scalars(select(GenerationJob))}
         self.assertEqual(states, {JobStatus.DONE.value})
-        self.assertTrue(self.count(QuizQuestion, QuizQuestion.quiz_id == quiz_id))
+        self.assertTrue(self.count(Summary, Summary.document_id == self.doc_a))
 
 
 _ = re

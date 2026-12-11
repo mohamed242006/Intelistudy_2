@@ -2,8 +2,8 @@
 
 Covers: one and several documents, the "all ready files" request, validation (empty, duplicates, maximum), isolation
 (missing, other course, other user), readiness, mixed PDF / DOCX / PPTX, citation and section attribution per document,
-reuse of an identical in-flight request, deletion with a source document, and that single-document summaries and quizzes
-keep working unchanged.
+reuse of an identical in-flight request, deletion with a source document, and that single-document summaries keep
+working unchanged.
 """
 
 from __future__ import annotations
@@ -16,7 +16,7 @@ from sqlalchemy import update
 from backend.app.db.models import CourseSummary, CourseSummarySource, Document, GenerationJob, Summary
 from backend.app.services.generation import MAX_SUMMARY_DOCUMENTS
 from backend.tests import m2_fixtures as fx
-from backend.tests.m4_base import FACTS, M4Case, QuizModel, summary_reply
+from backend.tests.m4_base import FACTS, M4Case, summary_reply
 
 
 class CourseSummaryCase(M4Case):
@@ -24,8 +24,7 @@ class CourseSummaryCase(M4Case):
         super().setUp()
         self.deck_id = self.deck(self.a, self.a_token, self.a_course, "cells.pptx", [FACTS[0], FACTS[1]])
         self.pdf_id = self.pdf(self.a, self.a_token, self.a_course, "nerves.pdf", [FACTS[2], FACTS[3]])
-        self.llm = self.use(lambda messages: summary_reply(messages) if "study summary" in messages[0].content
-                            else QuizModel()(messages))
+        self.llm = self.use(summary_reply)
 
     def post(self, client: Any, token: str, course_id: str, **body: Any) -> Any:
         return client.post(f"/api/v1/courses/{course_id}/summaries", json=body, headers=self.bearer(token))
@@ -167,16 +166,12 @@ class CombinedSummaryTests(CourseSummaryCase):
         self.assertEqual(response.status_code, 204, response.text)
         self.assert_same_404(self.get(self.a, self.a_token, view["id"]), self.a_token)
 
-    def test_g6_cs_12_single_document_summaries_and_multi_document_quizzes_are_unchanged(self) -> None:
+    def test_g6_cs_12_single_document_summaries_are_unchanged(self) -> None:
         single = self.summary_ok(self.a, self.a_token, self.deck_id)
         self.assertEqual(single["status"], "ready")
         self.assertEqual({c["document_id"] for c in single["citations"]}, {self.deck_id})
         for section in single["sections"]:  # new attribution fields are filled for new single summaries too
             self.assertEqual((section["document_id"], section["file_name"]), (self.deck_id, "cells.pptx"))
-        quiz = self.quiz_ok(self.a, self.a_token, self.a_course, document_ids=[self.pdf_id, self.deck_id],
-                            question_count=6)
-        self.assertEqual(sorted(quiz["source_document_ids"]), sorted([self.pdf_id, self.deck_id]))
-        self.assertEqual(quiz["status"], "ready")
 
     def test_g6_cs_13_a_source_that_stops_being_ready_fails_the_generation_explicitly(self) -> None:
         response = self.post(self.a, self.a_token, self.a_course, document_ids=[self.pdf_id, self.deck_id])
@@ -218,10 +213,9 @@ def _revision(url: str) -> str | None:
 
 
 class SchemaGuardTests(CourseSummaryCase):
-    def test_g6_cs_14_upgrading_a_0007_database_with_data_keeps_summaries_and_quizzes(self) -> None:
+    def test_g6_cs_14_upgrading_a_0007_database_with_data_keeps_summaries(self) -> None:
         url = self.settings.database_url
         single = self.summary_ok(self.a, self.a_token, self.deck_id)
-        quiz = self.quiz_ok(self.a, self.a_token, self.a_course, document_ids=[self.pdf_id, self.deck_id], question_count=6)
         _migrate_to(url, "0007_quiz_attempts", down=True)  # the schema the dev database had before this change
         self.assertEqual(_revision(url), "0007_quiz_attempts")
         _migrate_to(url, "head")
@@ -229,7 +223,6 @@ class SchemaGuardTests(CourseSummaryCase):
 
         self.assertEqual(_revision(url), head_revision())  # 0008 and every later migration
         self.assertEqual(self.get_summary(self.a, self.a_token, self.deck_id).json()["sections"], single["sections"])
-        self.assertEqual(self.get_quiz(self.a, self.a_token, quiz["id"]).json()["id"], quiz["id"])
         self.assertEqual(self.combined_ok([self.pdf_id, self.deck_id])["status"], "ready")
 
     def test_g6_cs_15_a_database_behind_the_code_is_reported_instead_of_failing_as_a_bare_500(self) -> None:

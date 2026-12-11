@@ -1,6 +1,9 @@
 # IntelliStudy backend
 
-FastAPI service for the backend vertical slice. **Security reference:**
+FastAPI service for the **simplified edition** of IntelliStudy: grounded chat over your own materials ("Ask your
+materials") and cited summaries, plus the accounts, courses, upload, processing and indexing they need. Quizzes,
+attempts, grading, topics, mastery and personalized practice were removed (migration `0012_remove_quiz_mastery`).
+**Security reference:**
 [`docs/backend_security_contract.md`](../docs/backend_security_contract.md). Rule ids from that document (OWN-03,
 RET-06, ...) are cited in code and tests.
 
@@ -12,8 +15,9 @@ RET-06, ...) are cited in code and tests.
 | M1 | Identity, courses, ownership: register/login/refresh/logout/logout-all/me/change-password, Argon2id, HS256 access tokens, rotating refresh tokens with reuse detection, lockout, rate limits, course CRUD through `get_owned`; release gate `docs/SECURITY_MERGE_GATE.md` (79 items, all passing) | done (CI green) |
 | M2 | Documents and processing: streaming upload, file validation, ZIP-bomb and encryption checks, ownership-safe storage, sandboxed parser process, job runner; gate M2 section (39 items) | done (CI green) |
 | M3 | Grounded chat: conversations, messages, READY-only scoped retrieval, citation validation, answer sanitising, chat states, provider failure handling, token budget; release gate `docs/M3_RELEASE_GATE.md` (52 items, all passing; F-M2-10 closed) | done (CI green) |
-| M4 | Summaries + quiz generation: stored per-document summaries (map batches, grounded citations), multiple-choice and true/false quizzes with deterministic validation, separate answer keys, background generation, deletion rules; release gate `docs/M4_RELEASE_GATE.md` (67 items, all passing locally) | done (CI on push) |
-| M5 | Quiz taking: attempts with resume, deterministic grading, results with cited explanations, retry of missed questions, immutable submitted attempts; whole-API security verification (`docs/SECURITY_VERIFICATION.md`); end-to-end tests and demo runbook (`docs/DEMO_RUNBOOK.md`); release gate `docs/M5_RELEASE_GATE.md` (61 items) | built (CI on push; manual demo run pending) |
+| M4 | Summaries: stored per-document summaries (map batches, grounded citations), background generation, deletion rules; combined summaries of several documents (migration 0008); release gate `docs/M4_RELEASE_GATE.md` (38 summary items in the simplified edition) | done |
+| M5 | Whole-API security verification (`docs/SECURITY_VERIFICATION.md`) and the end-to-end slice (register → upload → cited chat → summaries → logout); release gate `docs/M5_RELEASE_GATE.md` (13 items in the simplified edition) | done |
+| Simplified edition | Quiz generation and taking, topics, mastery and personalized practice removed; migration `0012_remove_quiz_mastery` drops their tables and deletes queued quiz jobs, keeping every other row | done |
 
 ## Run locally (demo profile)
 
@@ -45,7 +49,7 @@ code (for example, still at `0007` while the code expects `0008_course_summaries
 `alembic -c backend/alembic.ini current` and `heads`; fix with `python -m backend.app.db.migrate` (or
 `alembic -c backend/alembic.ini upgrade head`). Back up `data/backend/intellistudy.sqlite3` first.
 
-## Endpoints (M1-M5)
+## Endpoints
 
 | Method and path | Auth | Notes |
 |---|---|---|
@@ -66,16 +70,9 @@ code (for example, still at `0007` while the code expects `0008_course_summaries
 | `POST /api/v1/conversations/{id}/messages` | Bearer | `question` (1-2000 characters), optional `document_ids`; answers only from the course's `ready` documents; `state` is `answered`, `partial`, `low_confidence` or `refused` (with `refusal_reason` and `notice`); numbered citations with document, page/slide and passage. Render `text` as plain text, never as HTML |
 | `GET /api/v1/documents/{id}/summary` | Bearer | the stored summary (`status` `ready` / `generating` / `failed`, `pending`, sections with `[n]` citations and page/slide ranges); 404 when none was requested |
 | `POST /api/v1/documents/{id}/summary` | Bearer | `{regenerate?}`; 200 with the stored summary, or 202 when a generation is queued; 409 if the document is not ready; 503 without a model provider |
-| `POST/GET /api/v1/courses/{id}/quizzes` | Bearer | create (`document_ids?` 1-20, `question_count` 5-30, `question_types` `mcq` / `true_false`, `title?`; 202) / list |
-| `GET/DELETE /api/v1/quizzes/{id}`, `POST /api/v1/quizzes/{id}/regenerate` | Bearer | questions show only `stem`, `options`, `topic`, `difficulty`, `cognitive_level`: never the answer, rationale or evidence. `status` `invalid` after a source document was deleted (regenerate it). Regenerating expires attempts in progress |
-| `POST/GET /api/v1/quizzes/{id}/attempts` | Bearer | start (201) or resume the attempt in progress (200; one per quiz); list own attempts. No body. 30 starts / hour |
-| `GET /api/v1/attempts/{id}` | Bearer | in progress: questions and saved answers (never correctness); submitted: score and times; expired: reason |
-| `PUT /api/v1/attempts/{id}/answers/{question_id}` | Bearer | `{"choice": 0-3}` (multiple choice) or `{"value": true/false}`; saved at once; the response never says whether it is right. 600 / hour |
-| `POST /api/v1/attempts/{id}/submit`, `GET /api/v1/attempts/{id}/results` | Bearer | grading without a model call: score, percent, per-topic scores, time spent; per question the answer, correct answer, evidence quote, citation and the model's rationale (`explanation_source: generated`). Submitted attempts never change; submitting again returns the same results. 30 submissions / hour |
-| `POST /api/v1/attempts/{id}/retry-missed` | Bearer | 201: a new attempt over the questions answered wrongly or left unanswered (409 `nothing_to_retry`, `quiz_changed`, `attempt_in_progress`) |
-| `GET /api/v1/courses/{id}/topics` | Bearer | the course's topics that have a question or evidence, with counts; `limit` ≤ 100 (Sprint 2) |
-| `GET /api/v1/courses/{id}/mastery` | Bearer | formative mastery per topic and for the course (`mastery_v1`): score or `insufficient_evidence`, confidence, coverage and every term of the explanation; computed on read, no model call ([`docs/MASTERY_MODEL.md`](../docs/MASTERY_MODEL.md)) |
-| `GET /api/v1/courses/{id}/mastery/topics/{topic_id}` | Bearer | one topic's explanation and its graded answers (ids, right or wrong, weights; no question text), paginated (`limit` ≤ 100) |
+| `POST /api/v1/courses/{id}/summaries` | Bearer | combined summary of 1-20 of the course's `ready` documents (`document_ids`, optional `title`); 202 (an identical request in flight is reused); 404 if any id is not the caller's document in this course; 409 if one is not ready |
+| `GET /api/v1/courses/{id}/summaries` | Bearer | the course's combined summaries (`limit` ≤ 100, `offset`) |
+| `GET/DELETE /api/v1/summaries/{id}` | Bearer | one combined summary (sections attributed per document, numbered citations) / delete it |
 
 Access tokens are accepted only in `Authorization: Bearer ...` (never query strings or cookies). The browser keeps
 the access token in memory and calls `refresh` when it expires (15 minutes). Over plain `http://localhost` browsers
@@ -99,7 +96,6 @@ All settings are environment variables with the prefix `INTELLISTUDY_` (see `.en
 | `INTELLISTUDY_LLM_DAILY_TOKEN_BUDGET` | 200000 | prompt + completion tokens per user per UTC day; 429 before any provider call when spent |
 | `INTELLISTUDY_CHAT_RETRIEVAL_K` / `INTELLISTUDY_CHAT_MAX_TOKENS` | 6 / 700 | sources per answer / answer length cap |
 | `INTELLISTUDY_SUMMARY_BATCH_TOKENS` / `INTELLISTUDY_SUMMARY_MAX_TOKENS` | 2500 / 900 | source tokens per summary call / output cap per call |
-| `INTELLISTUDY_QUIZ_BATCH_QUESTIONS` / `INTELLISTUDY_QUIZ_CONTEXT_TOKENS` / `INTELLISTUDY_QUIZ_MAX_TOKENS` | 10 / 5000 / 3500 | questions per call / source tokens per call / output cap |
 
 ## Tests and checks
 
@@ -127,8 +123,9 @@ backend/
                          sandbox (runs and validates the parser child), jobs (runner), ai_container (the only module
                          touching stores)
     worker/              code that runs inside the sandboxed parser process: preflight checks, parse_child entry point
-    api/v1/              routers: health, auth, courses; schemas (every request model forbids unknown fields)
+    api/v1/              routers: health, auth, courses, documents, chat, generation (summaries); every request
+                         model forbids unknown fields
   migrations/            Alembic environment and revisions
-  tests/                 unittest suites: M0 tests, static architecture rules, and the M1 gate tests test_g1_*.py
+  tests/                 unittest suites: M0 tests, static architecture rules, and the gate tests test_g1..g6_*.py
                          (one test per gate item; test_g1_m0.py checks the mapping stays one-to-one)
 ```

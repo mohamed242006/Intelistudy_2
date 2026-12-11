@@ -1,11 +1,11 @@
 /**
- * Document selection for Summary and Quiz (one model, used by DocumentPicker). Pure functions over the course's real
+ * Document selection for summaries (one model, used by DocumentPicker). Pure functions over the course's real
  * documents: only `ready` files can be selected; ids that disappear or stop being ready are dropped and reported, so a
  * request never carries a stale id and the reader is told why their selection changed.
  */
 import type { DocumentOut } from "@/lib/api/types";
 
-/** The same ceiling as the backend (MAX_QUIZ_DOCUMENTS and MAX_SUMMARY_DOCUMENTS in services/generation.py). */
+/** The same ceiling as the backend (MAX_SUMMARY_DOCUMENTS in services/generation.py). */
 export const MAX_SELECTED_DOCUMENTS = 20;
 
 export type Selectable = Pick<DocumentOut, "id" | "status">;
@@ -64,11 +64,8 @@ export function splitName(name: string): { stem: string; ext: string } {
 export const SELECTION_COPY = {
   files: (n: number) => (n === 1 ? "1 file" : `${n} files`),
   createSummary: (n: number) => `Create summary from ${n === 1 ? "1 file" : `${n} files`}`,
-  createQuiz: (n: number) => `Create quiz from ${n === 1 ? "1 file" : `${n} files`}`,
   creatingSummary: "Creating summary…",
-  creatingQuiz: "Creating quiz…",
   summaryHint: "Select at least one ready file to create a summary.",
-  quizHint: "Select at least one ready file to create a quiz.",
   dropped: (n: number) =>
     n === 1 ? "1 selected file is no longer ready, so it was removed from your selection." : `${n} selected files are no longer ready, so they were removed from your selection.`,
 } as const;

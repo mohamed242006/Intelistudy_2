@@ -3,7 +3,7 @@
 Refuses to run unless the stack's work directory is a temporary ``intellistudy-sec-*`` directory, so it can never
 touch the development database. For each of N accounts it creates (directly in the isolated database, because the
 per-IP registration limit would otherwise allow only 3 an hour): the account, then through the API a course, one small
-generated PDF (processed by the real pipeline), its summary, a 5-question quiz and one submitted attempt. Provider
+generated PDF (processed by the real pipeline) and its summary. Provider
 calls go to the deterministic test stub.
 
 Access tokens are minted with the stack's throwaway JWT secret, so the load tests don't need hundreds of logins. They
@@ -48,7 +48,7 @@ from backend.app.core.tokens import TokenService  # noqa: E402
 from backend.app.db.models import User  # noqa: E402
 from backend.app.db.session import create_db_engine  # noqa: E402
 
-#: distinct facts per page; the test provider writes one quiz question per sentence
+#: distinct facts per page; the test provider cites them in answers and summaries
 FACTS = [
     "Mitochondria produce cellular energy through oxidative phosphorylation. Ribosomes assemble proteins from "
     "messenger templates. Lysosomes digest worn organelles with acidic enzymes.",
@@ -140,23 +140,9 @@ def admitted(method: str, path: str, token: str, body: Any) -> tuple[int, Any]:
 for entry in plan:
     status, _ = admitted("POST", f"/api/v1/documents/{entry['document']}/summary", entry["token"], {})
     assert status in (200, 202), status
-    status, quiz = admitted("POST", f"/api/v1/courses/{entry['course']}/quizzes", entry["token"],
-                            {"document_ids": [entry["document"]], "question_count": 5})
-    assert status == 202, (status, quiz)
-    entry["quiz"] = quiz["id"]
 for entry in plan:
     wait(lambda e=entry: call("GET", f"/api/v1/documents/{e['document']}/summary", e["token"])[1]["status"] == "ready",
          "summary")
-    wait(lambda e=entry: call("GET", f"/api/v1/quizzes/{e['quiz']}", e["token"])[1]["status"] == "ready", "quiz")
-    status, attempt = call("POST", f"/api/v1/quizzes/{entry['quiz']}/attempts", entry["token"])
-    assert status == 201, (status, attempt)
-    for question in attempt["questions"]:
-        answer = {"choice": 0} if question["type"] == "mcq" else {"value": True}
-        status, _ = call("PUT", f"/api/v1/attempts/{attempt['id']}/answers/{question['id']}", entry["token"], answer)
-        assert status == 200, status
-    status, _ = call("POST", f"/api/v1/attempts/{attempt['id']}/submit", entry["token"])
-    assert status == 200, status
-    entry["attempt"] = attempt["id"]
 
 PLAN.parent.mkdir(parents=True, exist_ok=True)
 for path, content in ((PLAN, json.dumps({"api": API, "web": env["WEB"], "llm": env.get("LLM", ""), "accounts": plan})),
@@ -164,4 +150,4 @@ for path, content in ((PLAN, json.dumps({"api": API, "web": env["WEB"], "llm": e
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     os.write(fd, content.encode())
     os.close(fd)
-print(f"seed: {len(plan)} accounts, each with a course, a processed document, a summary, a quiz and an attempt")
+print(f"seed: {len(plan)} accounts, each with a course, a processed document and a summary")

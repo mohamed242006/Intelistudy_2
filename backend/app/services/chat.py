@@ -254,5 +254,5 @@ def _citation(number: int, source: SourceRef) -> dict[str, object]:
             "low_confidence": source.low_confidence, "generated": source.generated}
 
 
-#: shared with summary and quiz generation
+#: shared with summary generation
 SafeLLM = _SafeLLM

@@ -1,8 +1,8 @@
 # Demo Runbook: the Backend Vertical Slice with DeepSeek
 
 **Purpose:** the manual demo run required by the M5 gate ([`M5_RELEASE_GATE.md`](M5_RELEASE_GATE.md), section 3): one
-student goes from upload to quiz results and a retry on real lecture files, through the HTTP API, with the real
-DeepSeek provider. The run is recorded **without document content**: timings, counts, tokens and statuses only.
+student goes from upload to a cited answer, a document summary and a combined summary on real lecture files, through
+the HTTP API, with the real DeepSeek provider (simplified edition: quizzes were removed). The run is recorded **without document content**: timings, counts, tokens and statuses only.
 
 The automated version of the same flow, with a scripted model, is G5-E2E-01 (`backend/tests/test_g5_e2e.py`).
 
@@ -49,7 +49,7 @@ DOC=$(curl -s $BASE/courses/$COURSE/documents -H "$AUTH" | jq -r '.items[0].id')
 
 Expected: every document `ready`. Record the processing time and the page counts.
 
-## 3. Chat, summary, quiz
+## 3. Chat and summaries
 
 ```bash
 CONV=$(curl -s -X POST $BASE/courses/$COURSE/conversations -H "$AUTH" -H 'Content-Type: application/json' -d '{}' | jq -r .id)
@@ -59,46 +59,23 @@ curl -s -X POST $BASE/conversations/$CONV/messages -H "$AUTH" -H 'Content-Type: 
 curl -s -X POST $BASE/documents/$DOC/summary -H "$AUTH" -H 'Content-Type: application/json' -d '{}' | jq .status
 until [ "$(curl -s $BASE/documents/$DOC/summary -H "$AUTH" | jq -r .status)" != generating ]; do sleep 2; done
 curl -s $BASE/documents/$DOC/summary -H "$AUTH" | jq '{status, grounding, sections: (.sections | length)}'
+```
 
+Expected: chat `answered` (or `partial`) with citations; summary `ready` with cited sections.
+
+## 4. Combined summary of every ready file
+
+```bash
+IDS=$(curl -s $BASE/courses/$COURSE/documents -H "$AUTH" | jq -c '[.items[] | select(.status=="ready") | .id]')
 T1=$(date +%s.%N)
-QUIZ=$(curl -s -X POST $BASE/courses/$COURSE/quizzes -H "$AUTH" -H 'Content-Type: application/json' \
-  -d '{"question_count":10,"question_types":["mcq","true_false"]}' | jq -r .id)
-until [ "$(curl -s $BASE/quizzes/$QUIZ -H "$AUTH" | jq -r .status)" != generating ]; do sleep 2; done
-echo "quiz generation: $(echo "$(date +%s.%N) - $T1" | bc) s"   # NFR-PER-05: under 45 s
-curl -s $BASE/quizzes/$QUIZ -H "$AUTH" | jq '{status, question_count, notice}'
-grep '"quiz job' ~/demo_run.log | jq -r .message                  # drops by reason (quiz yield)
+SUMMARY=$(curl -s -X POST $BASE/courses/$COURSE/summaries -H "$AUTH" -H 'Content-Type: application/json' \
+  -d "{\"document_ids\": $IDS}" | jq -r .id)
+until [ "$(curl -s $BASE/summaries/$SUMMARY -H "$AUTH" | jq -r .status)" != generating ]; do sleep 2; done
+echo "combined summary: $(echo "$(date +%s.%N) - $T1" | bc) s"
+curl -s $BASE/summaries/$SUMMARY -H "$AUTH" | jq '{status, sources: [.source_documents[].file_name], sections: (.sections | length), citations: (.citations | length)}'
 ```
 
-Expected: chat `answered` (or `partial`) with citations; summary `ready`; quiz `ready` with 8-10 questions.
-
-## 4. Take the quiz, submit, retry (NFR-PER-01 and NFR-PER-06)
-
-```bash
-ATTEMPT=$(curl -s -X POST $BASE/quizzes/$QUIZ/attempts -H "$AUTH" | tee /tmp/attempt.json | jq -r .id)
-jq -r '.questions[] | "\(.position). [\(.type)] \(.stem)\n   \(.options // ["true", "false"] | to_entries | map("\(.key): \(.value)") | join("   "))"' /tmp/attempt.json
-```
-
-Answer each question (`choice` 0-3 for multiple choice, `value` true/false), timing one save:
-
-```bash
-Q=<question id>; curl -s -o /dev/null -w 'save: %{time_total} s\n' -X PUT $BASE/attempts/$ATTEMPT/answers/$Q \
-  -H "$AUTH" -H 'Content-Type: application/json' -d '{"choice": 2}'
-curl -s -o /dev/null -w 'save: %{time_total} s\n' -X PUT $BASE/attempts/$ATTEMPT/answers/<tf question id> \
-  -H "$AUTH" -H 'Content-Type: application/json' -d '{"value": true}'
-```
-
-Submit and read the results:
-
-```bash
-curl -s -w '\nsubmit: %{time_total} s\n' -X POST $BASE/attempts/$ATTEMPT/submit -H "$AUTH" -o /tmp/results.json
-jq '{score, max_score, percent, time_spent_seconds, topics}' /tmp/results.json
-jq '.questions[] | select(.correct | not) | {position, answer, correct_answer, citation: .citation.citation_label, rationale}' /tmp/results.json
-RETRY=$(curl -s -X POST $BASE/attempts/$ATTEMPT/retry-missed -H "$AUTH" | jq -r .id)
-curl -s $BASE/attempts/$RETRY -H "$AUTH" | jq '{status, question_count}'
-```
-
-Expected: save under 0.3 s; submit under 1 s; every missed question has a correct answer, an evidence quote and a
-citation to your own document; the retry holds exactly the missed questions. Answer and submit the retry the same way.
+Expected: `ready`; sections attributed to each file; every citation names one of your own documents.
 
 ## 5. Tokens and the record
 
@@ -118,13 +95,9 @@ Record in the M5 gate (section 2.10), without document content:
 | Measure | Target | Result |
 |---|---|---|
 | Processing time, pages | NFR-PER-04: 50 text pages under 90 s | |
-| Quiz generation time | NFR-PER-05: under 45 s | |
-| Quiz yield (questions / requested; drops by reason) | 8 or more of 10 | |
-| Answer save time | NFR-PER-01: under 300 ms | |
-| Submit and results time | NFR-PER-06: under 1 s | |
-| Tokens by feature (chat, summary, quiz) | within the 200,000 daily budget | |
-| Cited explanations for every missed question | all | |
-| Retry holds exactly the missed questions | yes | |
+| Summary and combined summary time | recorded | |
+| Tokens by feature (chat, summary) | within the 200,000 daily budget | |
+| Citations point only at your own documents | all | |
 
 ## 6. Clean up
 

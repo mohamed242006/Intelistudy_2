@@ -11,9 +11,10 @@ Subcommands:
       thread pool (sync routes) is shared, so slow chats can starve unrelated reads.
 
   queue PLAN WORK USERS JOBS_PER_USER DELAY_MS CONTROL
-      USERS accounts each request JOBS_PER_USER summary regenerations of their (different) documents' combined
-      summaries at once, with the provider at DELAY_MS per call. Reports admissions (202/200/429/503), the queue
-      depth seen in the database, and per-user completion order (fairness).
+      USERS accounts each send JOBS_PER_USER generation requests at once (alternately a summary regeneration of their
+      document and a combined summary of it; identical in-flight requests are deduplicated), with the provider at
+      DELAY_MS per call. Reports admissions (202/200/429/503), the queue depth seen in the database, and per-user
+      completion order of the jobs (fairness).
 
   limiter PLAN WEB_OR_API ATTEMPTS
       ATTEMPTS wrong-password logins for one account from one address, as fast as possible. With N worker processes
@@ -154,44 +155,45 @@ def queue(plan: dict[str, Any], work: Path, users: int, per_user: int, delay_ms:
     set_mode(control, mode="ok", delay_ms=delay_ms)
     started = time.time()
 
-    def submit(account: dict[str, Any]) -> list[tuple[int, str, str]]:
+    def submit(account: dict[str, Any]) -> list[tuple[int, str]]:
         results = []
-        for n in range(per_user):  # distinct requests (different titles are not part of the key: vary the count)
-            status, body, _, headers = call(api, "POST", f"/api/v1/courses/{account['course']}/quizzes",
-                                            account["token"], {"document_ids": [account["document"]],
-                                                               "question_count": 5 + n})
-            results.append((status, (body or {}).get("id", "") if isinstance(body, dict) else "",
-                            headers.get("Retry-After", "")))
+        for n in range(per_user):
+            if n % 2 == 0:
+                path, body = f"/api/v1/documents/{account['document']}/summary", {"regenerate": True}
+            else:
+                path, body = f"/api/v1/courses/{account['course']}/summaries", {"document_ids": [account["document"]]}
+            status, _, _, headers = call(api, "POST", path, account["token"], body)
+            results.append((status, headers.get("Retry-After", "")))
         return results
 
     with ThreadPoolExecutor(max_workers=users) as pool:
         admitted = list(pool.map(submit, accounts))
     admission_s = time.time() - started
-    statuses = Counter(s for rows in admitted for s, _, _ in rows)
+    statuses = Counter(s for rows in admitted for s, _ in rows)
+    owners = {account["user"]: n for n, account in enumerate(accounts)}
     depth_samples = []
-    finished: dict[str, float] = {}
-    quiz_owner = {qid: n for n, rows in enumerate(admitted) for s, qid, _ in rows if qid and s == 202}
+    finished: dict[str, tuple[str, float]] = {}
     deadline = time.time() + 900
     while time.time() < deadline:
         with sqlite3.connect(f"file:{db}?mode=ro", uri=True) as connection:
             queued, running = connection.execute(
                 "select sum(status='queued'), sum(status='running') from generation_jobs").fetchone()
-            for qid, status in connection.execute("select id, status from quizzes"):
-                if qid in quiz_owner and status != "generating" and qid not in finished:
-                    finished[qid] = time.time() - started
+            for jid, owner, status in connection.execute("select id, owner_id, status from generation_jobs"):
+                if owner in owners and status not in ("queued", "running") and jid not in finished:
+                    finished[jid] = (owner, time.time() - started)
         depth_samples.append((round(time.time() - started, 1), int(queued or 0), int(running or 0)))
         if not (queued or running):
             break
         time.sleep(1)
-    order = sorted(finished.items(), key=lambda kv: kv[1])
+    order = sorted(finished.values(), key=lambda kv: kv[1])
     first_done: dict[int, float] = {}
-    for qid, t in order:
-        first_done.setdefault(quiz_owner[qid], round(t, 1))
+    for owner, t in order:
+        first_done.setdefault(owners[owner], round(t, 1))
     out = {"users": users, "per_user": per_user, "provider_delay_ms": delay_ms, "admission_seconds": round(admission_s, 2),
            "admission_status": dict(statuses), "max_queue_depth": max((q for _, q, _ in depth_samples), default=0),
            "drain_seconds": depth_samples[-1][0] if depth_samples else 0,
            "first_completion_by_user_s": [first_done.get(n) for n in range(users)],
-           "completion_order_users": [quiz_owner[q] for q, _ in order][:40]}
+           "completion_order_users": [owners[o] for o, _ in order][:40]}
     set_mode(control, mode="ok", delay_ms=0)
     print(json.dumps(out, indent=1))
 

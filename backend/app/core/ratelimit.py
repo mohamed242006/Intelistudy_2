@@ -41,10 +41,6 @@ LIMITS: dict[str, Limit] = {
     "upload:user": Limit("upload:user", 20, 3600),
     "chat:user": Limit("chat:user", 20, 60),
     "summary:user": Limit("summary:user", 10, 3600),
-    "quiz:user": Limit("quiz:user", 5, 3600),
-    "attempt:start": Limit("attempt:start", 30, 3600),  # start and retry-missed (M5 D5-9)
-    "attempt:answer": Limit("attempt:answer", 600, 3600),
-    "attempt:submit": Limit("attempt:submit", 30, 3600),
     # Sprint 1 (S1-01, S1-06, S1-07, S1-08); reasons in docs/SPRINT1_SECURITY_REPORT.md, section "Rate-limit policy"
     "register:global": Limit("register:global", 200, 3600),  # ceiling if X-Forwarded-For is spoofed (Next.js exposed)
     "password:user": Limit("password:user", 5, 3600),  # each call runs Argon2id (64 MiB) at least once

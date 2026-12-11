@@ -1,15 +1,16 @@
-# IntelliStudy: Live Demo Script (about 15 minutes)
+# IntelliStudy: Live Demo Script (about 10 minutes, simplified edition)
 
 **For:** the presenter at a graduation-project review. Each step has what to **say** and what to **do**. All commands
-run in one terminal and were taken from the recorded demo run ([`DEMO_RUNBOOK.md`](DEMO_RUNBOOK.md), M5 gate section
-2.11). Paste each block whole.
+run in one terminal; steps 1-4 were taken from the recorded demo run ([`DEMO_RUNBOOK.md`](DEMO_RUNBOOK.md), M5 gate
+section 2.11). The simplified edition has two features, grounded chat and summaries, so the quiz steps of the
+original script were replaced by a combined summary. Paste each block whole.
 
 ## Before the session (10 minutes, not shown)
 
 1. `.env` has a real `INTELLISTUDY_DEEPSEEK_API_KEY`. Start the server in a second terminal and leave it running:
 
    ```bash
-   cd ~/Downloads/Intellistudy-project/Intellistudy && source .venv/bin/activate
+   cd <repository root> && source .venv/bin/activate
    python -m backend.app.db.migrate
    uvicorn --factory backend.app.main:create_app --no-proxy-headers --host 127.0.0.1 --port 8000 2>&1 | tee ~/demo_run.log
    ```
@@ -77,68 +78,37 @@ curl -s $BASE/documents/$DOC/summary -H "$AUTH" | jq '{grounding, first_sections
 **Say:** "Each section shows its page range and numbered citations. `grounding` shows how many sentences were checked
 and how many unsupported ones were removed before the student sees the summary."
 
-## 5. Quiz generation (2 minutes)
+## 5. Combined summary of several files (1.5 minutes)
 
 **Do:**
 ```bash
-QUIZ=$(curl -s -X POST $BASE/courses/$COURSE/quizzes -H "$AUTH" -H 'Content-Type: application/json' -d '{"question_count":10}' | jq -r .id)
-until [ "$(curl -s $BASE/quizzes/$QUIZ -H "$AUTH" | jq -r .status)" != generating ]; do sleep 2; done
-curl -s $BASE/quizzes/$QUIZ -H "$AUTH" | jq '{status, question_count, first_question: .questions[0]}'
-grep '"quiz job' ~/demo_run.log | tail -1 | jq -r .message
+DOC2=$(curl -s $BASE/courses/$COURSE/documents -H "$AUTH" | jq -r '.items[] | select(.file_name=="Lecture2.pptx") | .id')
+SUMMARY=$(curl -s -X POST $BASE/courses/$COURSE/summaries -H "$AUTH" -H 'Content-Type: application/json' -d "{\"document_ids\":[\"$DOC\",\"$DOC2\"]}" | jq -r .id)
+until [ "$(curl -s $BASE/summaries/$SUMMARY -H "$AUTH" | jq -r .status)" != generating ]; do sleep 2; done
+curl -s $BASE/summaries/$SUMMARY -H "$AUTH" | jq '{status, sources: [.source_documents[].file_name], sections: [.sections[:4][] | {file_name, heading}], citations: [.citations[:4][] | {number, file_name, citation_label}]}'
 ```
 
-**Say:** "Ten questions in under 45 seconds (recorded: 18.1 s). The model proposed more; the log shows how many were
-dropped and why. A question is kept only if its answer is proven by a quote from the lecture and no wrong option could
-also be right. Notice what the quiz does **not** contain: the correct answer. Answer keys never leave the server
-before submission."
+**Say:** "One summary over both lectures. Each section says which file it summarises, and every citation names the
+file and page or slide it comes from. The model is called per document, so the two lectures are never mixed in one
+prompt."
 
-## 6. Take the quiz (3 minutes)
-
-**Do** (answers by position: `choice` 0-3 for multiple choice; for true/false, 0 means true and 1 means false):
-```bash
-ATTEMPT=$(curl -s -X POST $BASE/quizzes/$QUIZ/attempts -H "$AUTH" | tee /tmp/attempt.json | jq -r .id)
-jq -r '.questions[] | "\(.position). [\(.type)] \(.stem)\n   \(.options // ["true","false"] | to_entries | map("\(.key): \(.value)") | join("   "))"' /tmp/attempt.json
-answer() { Q=$(jq -r ".questions[$(($1-1))] | .id" /tmp/attempt.json); T=$(jq -r ".questions[$(($1-1))] | .type" /tmp/attempt.json); if [ "$T" = mcq ]; then B="{\"choice\": $2}"; else B="{\"value\": $([ "$2" = 0 ] && echo true || echo false)}"; fi; curl -s -o /dev/null -w "Q$1: %{http_code} in %{time_total}s\n" -X PUT $BASE/attempts/$ATTEMPT/answers/$Q -H "$AUTH" -H 'Content-Type: application/json' -d "$B"; }
-```
-
-Ask the panel to choose a few answers, then call `answer <position> <option>` for each, for example:
-```bash
-answer 1 0; answer 2 2; answer 3 1
-```
-
-**Say:** "Each answer is saved immediately, in a few milliseconds, and the response never says whether it was right.
-The student can close the laptop and resume later."
+## 6. Security in action (2 minutes)
 
 **Do:**
 ```bash
-curl -s -X POST $BASE/attempts/$ATTEMPT/submit -H "$AUTH" -o /tmp/results.json -w 'graded in %{time_total}s\n'
-jq '{score, max_score, percent, topics}' /tmp/results.json
-jq '.questions[] | select(.correct | not) | {position, correct_answer, evidence, citation: .citation.citation_label}' /tmp/results.json | head -40
-curl -s -X POST $BASE/attempts/$ATTEMPT/retry-missed -H "$AUTH" | jq '{question_count, questions: [.questions[].position]}'
-```
-
-**Say:** "Grading takes about 10 ms and uses no AI. For every mistake the student sees the correct answer, the exact
-sentence from the lecture that proves it, and the page to review. Retry creates a new attempt with only the missed
-questions. The submitted attempt can never be changed."
-
-## 7. Security in action (2 minutes)
-
-**Do:**
-```bash
-for url in courses/$COURSE documents/$DOC/summary quizzes/$QUIZ attempts/$ATTEMPT/results; do curl -s -o /dev/null -w "Bob -> $url: %{http_code}\n" $BASE/$url -H "$BAUTH"; done
-curl -s -o /dev/null -w "Bob -> random id: %{http_code}\n" $BASE/quizzes/00000000-0000-4000-8000-000000000000 -H "$BAUTH"
-curl -s -o /dev/null -w "No token: %{http_code}\n" $BASE/quizzes/$QUIZ
+for url in courses/$COURSE documents/$DOC/summary summaries/$SUMMARY conversations/$CONV; do curl -s -o /dev/null -w "Bob -> $url: %{http_code}\n" $BASE/$url -H "$BAUTH"; done
+curl -s -o /dev/null -w "Bob -> random id: %{http_code}\n" $BASE/summaries/00000000-0000-4000-8000-000000000000 -H "$BAUTH"
+curl -s -o /dev/null -w "No token: %{http_code}\n" $BASE/summaries/$SUMMARY
 ```
 
 **Say:** "Bob gets exactly the same 404 for Alice's data as for an id that does not exist, so he cannot even tell that
 it exists, and the attempt is logged as a security event. Without a token, every route answers with the same 401.
-These checks run automatically against **every** route on every commit: 298 release-gate tests, plus a signed-off
-OWASP review."
+These checks run automatically against **every** route on every commit, plus a signed-off OWASP review."
 
-## 8. Close (1 minute)
+## 7. Close (1 minute)
 
-**Say:** "Backend milestones M0 to M5 are complete, every one gated by automated tests and a green CI run. Next come
-production hardening (HTTPS, rate limits behind a proxy), a privacy notice for the AI provider, and the frontend."
+**Say:** "Every backend milestone is gated by automated tests. Next come production hardening (HTTPS, rate limits
+behind a proxy) and a privacy notice for the AI provider."
 
 Show the CI page and [`SYSTEM_OVERVIEW.md`](SYSTEM_OVERVIEW.md) if time allows.
 
@@ -149,6 +119,5 @@ Show the CI page and [`SYSTEM_OVERVIEW.md`](SYSTEM_OVERVIEW.md) if time allows.
 | Problem | Recovery |
 |---|---|
 | 401 on any call | rerun the `AUTH=` / `BAUTH=` line (tokens last 15 minutes) |
-| A model call is slow or `llm_unavailable` | say "the provider is unavailable, and the system refuses instead of failing". Show M5 gate section 2.11 (recorded run). Quiz taking still works without the model |
-| Quiz has fewer than 10 questions | expected behaviour: the notice explains that the material supported fewer good questions |
+| A model call is slow or `llm_unavailable` | say "the provider is unavailable, and the system refuses instead of failing". Stored summaries and chat history stay readable without the model |
 | Server not responding | restart it (terminal 2); data persists in `data/backend/` |

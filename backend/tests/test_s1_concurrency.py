@@ -26,7 +26,6 @@ from backend.app.db.models import (
     GenerationJob,
     GenerationKind,
     JobStatus,
-    Quiz,
 )
 from backend.app.services.generation import ACTIVE, GenerationService
 from backend.tests.test_g6_course_summaries import CourseSummaryCase, _migrate_to, _revision
@@ -98,21 +97,6 @@ class AtomicDeduplicationTests(DedupCase):
         self.assertEqual(self.count(CourseSummarySource), 2)  # the losing request left no orphaned rows
         self.assertEqual(self.active(GenerationJob.kind == GenerationKind.COURSE_SUMMARY.value), 1)
         self.assertEqual(self.generate(), 1)
-
-    def test_s1_dedup_03_concurrent_quiz_regenerations_queue_one_job(self) -> None:
-        quiz = self.quiz_ok(self.a, self.a_token, self.a_course, document_ids=[self.pdf_id], question_count=5)
-        url = f"/api/v1/quizzes/{quiz['id']}/regenerate"
-        with racing("_active_job"):
-            first, second = self.together(lambda: self.a.post(url, headers=self.bearer(self.a_token)),
-                                          lambda: self.a.post(url, headers=self.bearer(self.a_token)))
-        self.assertEqual((first.status_code, second.status_code), (202, 202), (first.text, second.text))
-        self.assertEqual(self.active(GenerationJob.quiz_id == quiz["id"]), 1)
-        with self.db() as session:
-            stored = session.get(Quiz, quiz["id"])
-            assert stored is not None
-            self.assertEqual(stored.generation, 1)  # from 0: regenerated once, not twice
-        self.assertEqual(self.generate(), 1)
-        self.assertEqual(self.get_quiz(self.a, self.a_token, quiz["id"]).json()["status"], "ready")
 
     def test_s1_dedup_04_the_database_refuses_a_second_active_job_for_the_same_target(self) -> None:
         self.assertEqual(self.post_summary(self.a, self.a_token, self.deck_id).status_code, 202)

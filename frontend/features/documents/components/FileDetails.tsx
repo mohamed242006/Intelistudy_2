@@ -1,7 +1,7 @@
 "use client";
 
 import type { ReactNode } from "react";
-import { Button, ButtonLink } from "@/design-system/components/Button";
+import { Button } from "@/design-system/components/Button";
 import { Tag, type TagTone } from "@/design-system/components/Tag";
 import type { DocumentOut } from "@/lib/api/types";
 import { relativeTime } from "@/lib/format/format";
@@ -14,9 +14,9 @@ const TAG_TONE: Record<string, TagTone> = { extracting: "accent", indexed: "succ
  * Previewed-file details (right panel; gate GF0B-10). Backend fields only: type, size, pages or slides, upload and index
  * times. The summary action comes from the caller, which knows the file's real summary state, so "Open summary" is
  * only offered for a summary that exists (none → Create summary; generating → processing; failed → Retry summary).
- * Other actions: Generate quiz for ready files, Download, Retry processing (Failed only), Delete file.
+ * Other actions: Download, Retry processing (Failed only), Delete file.
  */
-export function FileDetails({ document, now, onDownload, downloading, onRetry, retrying, onDelete, summaryAction, quizHref }: {
+export function FileDetails({ document, now, onDownload, downloading, onRetry, retrying, onDelete, summaryAction }: {
   document: DocumentOut;
   now: Date;
   onDownload: () => void;
@@ -26,7 +26,6 @@ export function FileDetails({ document, now, onDownload, downloading, onRetry, r
   onDelete: () => void;
   /** The summary control for this file (state-aware), shown for ready files. */
   summaryAction: ReactNode;
-  quizHref: string;
 }) {
   const view = documentView(document, now);
   const rows: [string, string][] = [[PROVISIONAL.type, fileTypeLabel(document.file_type)], [FIGMA.size, sizeLabel(document.size_bytes)]];
@@ -54,11 +53,6 @@ export function FileDetails({ document, now, onDownload, downloading, onRetry, r
       </dl>
       <div className="flex flex-col gap-3">
         {document.status === "ready" ? summaryAction : null}
-        {document.status === "ready" ? (
-          <ButtonLink href={quizHref} variant="secondary" fullWidth>
-            {FIGMA.generateQuiz}
-          </ButtonLink>
-        ) : null}
         <Button variant="secondary" fullWidth loading={downloading} onClick={onDownload}>
           {PROVISIONAL.download}
         </Button>

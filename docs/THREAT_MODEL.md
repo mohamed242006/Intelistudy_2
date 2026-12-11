@@ -1,5 +1,7 @@
 # IntelliStudy: Threat Model
 
+> **Simplified edition (2026-12-11).** This repository now keeps only *Ask your materials* (grounded chat with citations) and *Summaries*, with the accounts, courses, upload, processing and indexing they need. Quiz generation and taking, attempts and grading, topics, mastery and personalized practice were removed (code, routes, screens, tests; tables dropped by migration `0012_remove_quiz_mastery`). This document is kept as a record: where it describes those features, it describes the original full edition. Current state: [`README.md`](../README.md).
+
 **Status:** Sprint 1, 2026-11-28 (results added 2026-11-29). Built from the code at `c980365` and from probes of an isolated local stack, not from
 a generic checklist. Findings (`S1-nn`), fixes and measurements are in
 [`SPRINT1_SECURITY_REPORT.md`](SPRINT1_SECURITY_REPORT.md). The rules themselves stay in

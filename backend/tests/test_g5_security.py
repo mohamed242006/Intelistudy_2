@@ -10,8 +10,8 @@ import re
 from pathlib import Path
 from typing import Any
 
-from backend.app.db.models import Course, Document, Quiz
-from backend.tests.m5_base import M5Case
+from backend.app.db.models import Course, Document, Summary
+from backend.tests.m4_base import FACTS, M4Case, summary_reply
 
 ROOT = Path(__file__).resolve().parents[2]
 RANDOM = "00000000-0000-4000-8000-000000000000"
@@ -50,30 +50,9 @@ ROUTES: dict[tuple[str, str], Any] = {
     ("GET", "/api/v1/courses/{course_id}/summaries"): None,
     ("GET", "/api/v1/summaries/{summary_id}"): None,
     ("DELETE", "/api/v1/summaries/{summary_id}"): None,
-    ("POST", "/api/v1/courses/{course_id}/quizzes"): {"question_count": 5},
-    ("GET", "/api/v1/courses/{course_id}/quizzes"): None,
-    ("GET", "/api/v1/quizzes/{quiz_id}"): None,
-    ("DELETE", "/api/v1/quizzes/{quiz_id}"): None,
-    ("POST", "/api/v1/quizzes/{quiz_id}/regenerate"): None,
-    ("POST", "/api/v1/quizzes/{quiz_id}/attempts"): None,
-    ("GET", "/api/v1/quizzes/{quiz_id}/attempts"): None,
-    ("GET", "/api/v1/attempts/{attempt_id}"): None,
-    ("PUT", "/api/v1/attempts/{attempt_id}/answers/{question_id}"): {"choice": 0},
-    ("POST", "/api/v1/attempts/{attempt_id}/submit"): None,
-    ("GET", "/api/v1/attempts/{attempt_id}/results"): None,
-    ("POST", "/api/v1/attempts/{attempt_id}/retry-missed"): None,
-    # Sprint 2: topics and mastery (read-only)
-    ("GET", "/api/v1/courses/{course_id}/topics"): None,
-    ("GET", "/api/v1/courses/{course_id}/mastery"): None,
-    ("GET", "/api/v1/courses/{course_id}/mastery/topics/{topic_id}"): None,
-    # Sprint 3: personalized practice (plan preview, and creation: off while T-7 is not accepted)
-    ("GET", "/api/v1/courses/{course_id}/practice/plan"): None,
-    ("POST", "/api/v1/courses/{course_id}/quizzes/personalized"): {"question_count": 5},
 }
 PUBLIC = {("GET", "/api/v1/health"), ("POST", "/api/v1/auth/register"), ("POST", "/api/v1/auth/login"),
           ("POST", "/api/v1/auth/refresh"), ("POST", "/api/v1/auth/logout")}
-#: routes whose attempt must be a submitted one for the call to make sense
-SUBMITTED_ATTEMPT = {"/api/v1/attempts/{attempt_id}/results", "/api/v1/attempts/{attempt_id}/retry-missed"}
 SECURITY_HEADERS = {"x-content-type-options": "nosniff", "referrer-policy": "no-referrer", "x-frame-options": "DENY",
                     "cache-control": "no-store"}
 
@@ -82,12 +61,12 @@ def fill(path: str, ids: dict[str, str]) -> str:
     return re.sub(r"\{(\w+)\}", lambda m: ids[m.group(1)], path)
 
 
-class SecurityCase(M5Case):
+class SecurityCase(M4Case):
     def setUp(self) -> None:
         super().setUp()
-        self.quiz = self.ready_quiz([self.doc_cells, self.doc_nerves])
-        self.submitted, _ = self.take(self.quiz["id"], wrong={1})
-        self.current = self.start_ok(self.quiz["id"])
+        self.doc_cells = self.deck(self.a, self.a_token, self.a_course, "cells.pptx", [FACTS[0], FACTS[1]])
+        self.doc_nerves = self.deck(self.a, self.a_token, self.a_course, "nerves.pptx", [FACTS[2], FACTS[3]])
+        self.use(summary_reply)
         self.summary_ok(self.a, self.a_token, self.doc_cells)
         conversation = self.a.post(f"/api/v1/courses/{self.a_course}/conversations", json={},
                                    headers=self.bearer(self.a_token))
@@ -97,21 +76,7 @@ class SecurityCase(M5Case):
         self.assertEqual(combined.status_code, 202, combined.text)
         self.generate()
         self.ids = {"course_id": self.a_course, "document_id": self.doc_cells,
-                    "conversation_id": conversation.json()["id"], "quiz_id": self.quiz["id"],
-                    "attempt_id": self.current["id"], "question_id": self.current["questions"][0]["id"],
-                    "summary_id": combined.json()["id"],
-                    "topic_id": self.a_topic()}
-
-    def a_topic(self) -> str:
-        """A topic of A's course with evidence (the submitted attempt above created it)."""
-        from sqlalchemy import select
-
-        from backend.app.db.models import MasteryEvent
-
-        with self.db() as session:
-            topic_id = session.scalar(select(MasteryEvent.topic_id).where(MasteryEvent.owner_id == self.a_id).limit(1))
-        assert topic_id is not None
-        return str(topic_id)
+                    "conversation_id": conversation.json()["id"], "summary_id": combined.json()["id"]}
 
     def operations(self) -> set[tuple[str, str]]:
         spec = self.app.openapi()
@@ -124,9 +89,6 @@ class SecurityCase(M5Case):
         if payload is None:
             return client.request(method, url, headers=headers)
         return client.request(method, url, json=payload, headers=headers)
-
-    def a_ids(self, path: str) -> dict[str, str]:
-        return {**self.ids, "attempt_id": self.submitted["id"]} if path in SUBMITTED_ATTEMPT else self.ids
 
 
 class SecurityVerificationTests(SecurityCase):
@@ -174,28 +136,26 @@ class SecurityVerificationTests(SecurityCase):
 
     def test_g5_sec_04_another_student_gets_the_same_404_on_every_id_route(self) -> None:
         id_routes = sorted(op for op in self.operations() if "{" in op[1])
-        before = (self.stored_state(self.submitted["id"]), self.stored_state(self.current["id"]))
         for method, path in id_routes:
             with self.subTest(route=f"{method} {path}"), self.assertLogs("intellistudy.security", level="WARNING"):
-                response = self.call(self.b, method, path, self.a_ids(path), self.bearer(self.b_token))
+                response = self.call(self.b, method, path, self.ids, self.bearer(self.b_token))
                 self.assert_same_404(response, self.b_token)
-        self.assertEqual((self.stored_state(self.submitted["id"]), self.stored_state(self.current["id"])), before)
         self.assertEqual(self.count(Course, Course.id == self.a_course), 1)
         self.assertEqual(self.count(Document, Document.course_id == self.a_course, Document.status == "ready"), 2)
-        self.assertEqual(self.count(Quiz, Quiz.id == self.quiz["id"], Quiz.status == "ready"), 1)
+        self.assertEqual(self.count(Summary, Summary.document_id == self.doc_cells), 1)
 
     def test_g5_sec_05_headers_and_problem_bodies_on_every_route(self) -> None:
         responses: list[Any] = []
         for method, path in sorted(ROUTES):
             if method == "GET":
-                responses.append(self.call(self.a, method, path, self.a_ids(path), self.bearer(self.a_token)))
+                responses.append(self.call(self.a, method, path, self.ids, self.bearer(self.a_token)))
             if "{" in path:
                 responses.append(self.call(self.a, method, path, dict.fromkeys(self.ids, RANDOM),
                                            self.bearer(self.a_token)))
             elif (method, path) not in PUBLIC:
                 responses.append(self.call(self.client(), method, path, {}, {}))
-        responses.append(self.results(self.current["id"]))  # 409
-        responses.append(self.put_answer(self.current["id"], self.ids["question_id"], choice=9))  # 422
+        responses.append(self.a.post(f"/api/v1/courses/{self.a_course}/summaries", json={"document_ids": []},
+                                     headers=self.bearer(self.a_token)))  # 422
         self.assertTrue(any(r.status_code == 200 for r in responses))
         for response in responses:
             with self.subTest(url=str(response.url), status=response.status_code):
@@ -221,20 +181,19 @@ class SecurityVerificationTests(SecurityCase):
                 with self.subTest(model=name):
                     self.assertIs(spec["components"]["schemas"][name].get("additionalProperties"), False)
                 bodies.append((method.upper(), path))
-        self.assertEqual(len(bodies), 12)  # + combined summaries; + personalized quizzes (Sprint 3)
+        self.assertEqual(len(bodies), 9)  # simplified edition: auth, courses, chat and summaries only
         for method, path in bodies:
             body = {**ROUTES[(method, path)], "unexpected_field": 1}
             with self.subTest(route=f"{method} {path}"):
-                response = self.call(self.a, method, path, self.a_ids(path), self.bearer(self.a_token), body)
+                response = self.call(self.a, method, path, self.ids, self.bearer(self.a_token), body)
                 self.assertEqual(response.status_code, 422, response.text)
 
-    def test_g5_sec_07_answer_key_fields_only_in_the_results_schema(self) -> None:
+    def test_g5_sec_07_no_schema_exposes_answer_key_fields(self) -> None:
+        # The simplified edition has no quizzes: no response schema may carry answer-key-like fields at all.
         schemas = self.app.openapi()["components"]["schemas"]
         with_keys = {name for name, schema in schemas.items()
                      if any(KEY_FIELD.match(f) for f in schema.get("properties", {}))}
-        self.assertEqual(with_keys, {"ResultQuestion"})
-        results = schemas["AttemptResults"]["properties"]["questions"]["items"]["$ref"]
-        self.assertTrue(results.endswith("/ResultQuestion"))
+        self.assertEqual(with_keys, set())
         self.assertTrue(all(isinstance(s, dict) for s in schemas.values()))
 
     def test_g5_sec_08_owasp_checklist_has_no_open_item(self) -> None:

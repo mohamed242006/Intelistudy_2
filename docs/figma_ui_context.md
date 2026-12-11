@@ -1,5 +1,7 @@
 # IntelliStudy — Implementation Context (`context.md`)
 
+> **Simplified edition (2026-12-11).** This repository now keeps only *Ask your materials* (grounded chat with citations) and *Summaries*, with the accounts, courses, upload, processing and indexing they need. Quiz generation and taking, attempts and grading, topics, mastery and personalized practice were removed (code, routes, screens, tests; tables dropped by migration `0012_remove_quiz_mastery`). This document is kept as a record: where it describes those features, it describes the original full edition. Current state: [`README.md`](../README.md).
+
 > Implementation context for a coding agent building the IntelliStudy web app (React + TypeScript + Tailwind CSS frontend, FastAPI backend) from the real Figma file.
 > **No application code is included.** Nothing here is redesigned, improved or invented. Where Figma does not show something it is labelled **Not verified in Figma**.
 

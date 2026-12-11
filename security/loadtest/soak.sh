@@ -5,7 +5,8 @@
 # SOAK_SECONDS (default 1800; 4-8 hours: 14400-28800):
 #   - the Locust student flow (40 users) and active flow (20 users), realistic think time;
 #   - the provider stub at 300 +- 100 ms;
-#   - a quiz regeneration every 60 s, on accounts 40-59 (never the active flow's), 3 an hour each, within quiz:user;
+#   - a summary regeneration every 60 s, on accounts 40-59 (never the active flow's), 3 an hour each, within
+#     summary:user;
 #   - access tokens re-issued every 20 minutes (JWT-04 keeps them at 30);
 #   - /internal/metrics every 5 minutes, and the sampler once a second (RSS, fds, threads, DB and WAL size).
 # Afterwards: job states, pool-timeout / unhandled-error / lock counts. Everything goes to PERF_OUT (outside the repo).
@@ -50,8 +51,10 @@ SAMPLE_DB="$W/sec.sqlite3" "$PY" "$REPO/security/loadtest/sample.py" samples.csv
 import json, sys, urllib.error, urllib.request
 plan = json.load(open(sys.argv[1]))
 account = plan["accounts"][40 + int(sys.argv[2]) % 20]
-request = urllib.request.Request(f"{plan['api']}/api/v1/quizzes/{account['quiz']}/regenerate", method="POST",
-                                 headers={"Authorization": f"Bearer {account['token']}"})
+request = urllib.request.Request(f"{plan['api']}/api/v1/documents/{account['document']}/summary", method="POST",
+                                 data=json.dumps({"regenerate": True}).encode(),
+                                 headers={"Authorization": f"Bearer {account['token']}",
+                                          "Content-Type": "application/json"})
 try:
     print(urllib.request.urlopen(request, timeout=60).status)
 except urllib.error.HTTPError as error:

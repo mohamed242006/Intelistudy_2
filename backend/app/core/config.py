@@ -135,9 +135,6 @@ class Settings(BaseSettings):
     chat_max_tokens: int = Field(default=700, ge=50, le=4000)
     summary_batch_tokens: int = Field(default=2500, ge=200, le=20_000)  # source tokens per map call (FR-SUM-05)
     summary_max_tokens: int = Field(default=900, ge=100, le=4000)  # output cap per map call
-    quiz_batch_questions: int = Field(default=10, ge=1, le=30)
-    quiz_context_tokens: int = Field(default=5000, ge=500, le=30_000)  # source tokens per quiz call
-    quiz_max_tokens: int = Field(default=3500, ge=200, le=8000)
     # --- capacity, admission and backpressure (docs/PERFORMANCE_AND_CAPACITY.md) ---------------------------------
     # Invariant (checked below): admitted request slots <= api_threads <= database connections. Before this, 40
     # threads shared 15 pooled connections; a request holding a connection could wait for a thread held by requests
@@ -169,10 +166,6 @@ class Settings(BaseSettings):
     llm_retry_after_cap_seconds: float = Field(default=30.0, ge=0, le=300)  # longest provider Retry-After honoured
     metrics_enabled: bool = False  # GET /internal/metrics, loopback peers only, never through the frontend proxy
     allow_multiple_processes: bool = False  # limits and runners are per process; a second process is refused
-
-    # Sprint 3: personalized practice quizzes (docs/TEAM_DECISION_T-7.md). Off until the team accepts T-7; plan
-    # previews still explain what a student would need. Never affects grades or normal quizzes.
-    personalized_practice_enabled: bool = False
     deepseek_api_key: SecretStr | None = None
     openai_api_key: SecretStr | None = None
 

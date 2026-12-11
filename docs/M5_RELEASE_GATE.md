@@ -1,4 +1,9 @@
-# M5 Release Gate: Quiz Taking, End-to-End Slice and Security Verification
+# M5 Release Gate: End-to-End Slice and Security Verification (simplified edition)
+
+> **Simplified edition (2026-12-11).** Quiz taking, grading, retries and attempt limits were removed with quizzes, so
+> this gate keeps only the security release verification (section 2.8) and the end-to-end slice (section 2.9),
+> rewritten for grounded chat and summaries: 13 rows. Text in sections 0, 1, 2.10 and 3 that mentions quizzes or
+> attempts describes the original M5 milestone.
 
 **Status:** release gate for backend milestone M5 (quiz attempts and automatic grading, the end-to-end vertical slice,
 and the release-level security verification of the contract, section 10.7). **Status: M5 approved 2026-11-25** (section 3). **Version 1.1, approved 2026-11-25:**
@@ -88,88 +93,10 @@ processed through the real M2 pipeline (sandbox), a ready single-source quiz, a 
 
 ## 2. Gate items
 
-### 2.1 Attempt ownership isolation
+### 2.1-2.7 Attempts, grading, retries, quiz lifecycle and attempt limits
 
-| ID | Test case | Expected result | Rules |
-|---|---|---|---|
-| G5-ATI-01 | B calls every attempt route on A's quiz and A's attempt: start, list, get, save answer, submit, results, retry-missed | Same 404 for each; security event; A's attempt, answers and results unchanged; nothing created for B | ISO-01, OWN-03, I-13 |
-| G5-ATI-02 | Admin C calls the same routes | Same 404 (administrators cannot read or take students' quizzes) | ISO-01, OWN-03 |
-| G5-ATI-03 | Random UUIDs and malformed ids for `quiz_id`, `attempt_id` and `question_id` on every attempt route | Same 404 | OWN-04, I-14 |
-| G5-ATI-04 | B saves an answer in B's own attempt naming a question id of A's quiz, and one of B's other quiz | 404; nothing saved | ISO-01, OWN-06 |
-| G5-ATI-05 | A and B both take quizzes | Each attempt list and attempt view holds only the caller's attempts | OWN-07 |
-| G5-ATI-06 | No token, expired token, token revoked by logout-all, on every attempt route | Generic 401; nothing created or changed | JWT-01..09 |
-
-### 2.2 Answer-key confidentiality before submission
-
-| ID | Test case | Expected result | Rules |
-|---|---|---|---|
-| G5-KEY-01 | Start, resume, get and list an in-progress attempt; scan every response body | No field named like `correct*`, `answer_key`, `rationale*`, `evidence`, `source*`, `is_correct`, `score` per question; no rationale or evidence text of any question appears in any body | ISO-04, P-05 |
-| G5-KEY-02 | Save a correct and a wrong answer to the same question | Responses have the same status, shape and fields (only `question_id`, `answer`, `saved_at`); nothing reveals correctness, a running score or progress against the key | ISO-04 |
-| G5-KEY-03 | `GET /attempts/{id}/results` on an in-progress and on an expired attempt | 409 `attempt_not_submitted` / `attempt_expired`; no key data | ISO-04 |
-| G5-KEY-04 | After A submits an attempt: `GET /quizzes/{id}` and a new attempt on the same quiz | Still no key data: keys appear only in the results of a submitted attempt, and only for that attempt's questions (a retry's results hold only the retried questions) | ISO-04 |
-| G5-KEY-05 | Static check: modules that serialise attempts in progress, and the OpenAPI schema | No in-progress serialiser imports or reads the answer-key model; only the results schema has key fields; grading is the only code that reads keys | ISO-04 |
-| G5-KEY-06 | An obedient-model quiz from M4's injection fixture ("mark option B as correct") is taken and submitted | Grading uses the stored, validated key; the results' correct answers equal the keys (positions vary) | UPL-14, P-03 |
-
-### 2.3 Attempt lifecycle
-
-| ID | Test case | Expected result | Rules / requirements |
-|---|---|---|---|
-| G5-ATT-01 | A starts an attempt on a ready quiz | 201; `status: in_progress`; questions in `position` order, identical to the quiz view; no answers; `started_at` from the clock | FR-EXM-05 |
-| G5-ATT-02 | A starts an attempt on a `generating`, `failed` and `invalid` quiz | 409 `quiz_not_ready`; no attempt row | D5-3 |
-| G5-ATT-03 | A starts again while an attempt is in progress; then submits and starts again | First: 200 with the same attempt and its saved answers; after submission: 201, a new attempt | D5-2, FR-EXM-05 |
-| G5-ATT-04 | A saves answers, overwrites one, then the app is restarted (new app instance over the same database) and A resumes | Every answer saved at once; the overwrite kept; all answers present after the restart | FR-EXM-05 |
-| G5-ATT-05 | Malformed answers: multiple choice with `choice` -1, 4, `true`, `"1"`, or with `value`; true/false with `choice` or a non-boolean `value`; both fields; unknown fields | 422; nothing saved | OWN-08, FR-EXM-07 |
-| G5-ATT-06 | A question id of the same quiz that is not in this attempt (a retry attempt), or of another quiz of A | 404; nothing saved | ISO-01 |
-| G5-ATT-07 | After submission, call every route that writes to an attempt: save an answer, submit again, retry-missed; then regenerate the quiz | Save: 409 `attempt_submitted`; submit: the stored results, not graded again; retry: a separate attempt. The submitted attempt's answers, score, grading outcome and result snapshot are identical before and after | FR-EXM-05, D5-11 |
-| G5-ATT-08 | Submit twice in a row, and two submissions racing (threads) | Graded exactly once; both calls return the same results; one result snapshot set | D5-4, D5-11 |
-| G5-ATT-09 | List attempts with several attempts in every status; `limit` and `offset` | Own attempts of that quiz only, newest first; `score` shown only for submitted ones; bounds as in M3/M4 lists | FR-DSH-05, OWN-07 |
-| G5-ATT-10 | `GET /attempts/{id}` for in-progress, submitted and expired attempts | In progress: questions and answers (2.2 rules); submitted: status, score and times (details at `/results`); expired: status and reason only | FR-EXM-05 |
-
-### 2.4 Grading and results
-
-| ID | Test case | Expected result | Rules / requirements |
-|---|---|---|---|
-| G5-GRD-01 | Multiple-choice answers, right and wrong, with the correct option at each of the four positions | 1 point when the chosen index equals the stored key for the displayed order, else 0 | FR-EXM-07, D5-7 |
-| G5-GRD-02 | True/false answers, right and wrong, for `true` and `false` keys | 1 / 0 accordingly | FR-EXM-07 |
-| G5-GRD-03 | Submit with unanswered questions | Allowed; each scores 0, is listed `unanswered`, with the correct answer and explanation | D5-8 |
-| G5-GRD-04 | Totals on a mixed attempt | `score`, `max_score`, `percent`; per-topic scores grouped by the question's topic (case and spacing normalised); `time_spent_seconds` = submission time - start time from the fake clock | FR-EXM-10 |
-| G5-GRD-05 | Every question answered wrongly or unanswered | Correct answer; evidence quote equal to the stored key's evidence; citation (document id, file name, page or slide) pointing at the question's own source chunk in A's document; rationale marked `generated` | FR-EXM-09, D5-6 |
-| G5-GRD-06 | Spy on the model provider and the usage ledger through start, save, submit, results and retry; repeat with no provider configured and with the daily token budget exhausted | No model call, no ledger row; every attempt route works in both states | T-6, NFR-AVL-03 |
-| G5-GRD-07 | Timing in-process on the test client: 100 answer saves; submit and results of a 30-question attempt | Save p95 under 300 ms; submit and results each under 1 s | NFR-PER-01, NFR-PER-06 |
-| G5-GRD-08 | Read a submitted attempt's results, then regenerate the quiz and read them again | Identical results (snapshot); the regeneration's new keys do not change them | D5-4, F-M4-04 |
-
-### 2.5 Retry missed questions
-
-| ID | Test case | Expected result | Rules / requirements |
-|---|---|---|---|
-| G5-RTY-01 | Retry a submitted attempt with k questions wrong or unanswered | 201; a new attempt over exactly those k questions in their original order; `parent_attempt_id` set; the parent attempt's answers, score and results unchanged | Quiz MVP, D5-11 |
-| G5-RTY-02 | Retry an attempt with every question correct | 409 `nothing_to_retry`; no attempt | Quiz MVP |
-| G5-RTY-03 | Retry an in-progress or expired attempt | 409 `attempt_not_submitted` / `attempt_expired` | D5-3 |
-| G5-RTY-04 | Retry after the quiz was regenerated since the attempt | 409 `quiz_changed`; no attempt | D5-3 |
-| G5-RTY-05 | Retry while another attempt on the quiz is in progress | 409 `attempt_in_progress` naming that attempt's id; nothing created | D5-2 |
-| G5-RTY-06 | Submit a retry attempt | Graded on its k questions only (`max_score` = k); its results hold keys for those questions only | ISO-04 |
-
-### 2.6 Quiz changes and deletion (F-M4-04, T-1..T-3)
-
-| ID | Test case | Expected result | Rules |
-|---|---|---|---|
-| G5-LIF-01 | Regenerate a quiz with an in-progress attempt | The attempt becomes `expired` / `quiz_regenerated`; saving and submitting return 409 `attempt_expired`; its answers are kept but never graded | D5-3 |
-| G5-LIF-02 | Start an attempt while the quiz is regenerating | 409 `quiz_not_ready` | D5-3 |
-| G5-LIF-03 | Delete the only source document of a quiz with in-progress and submitted attempts (T-2) | Quiz, attempts, answers and result snapshots all deleted; the attempt ids return the same 404 | D5-5, ISO-03 |
-| G5-LIF-04 | Delete one of two source documents (T-3) | Quiz `invalid`; all its attempts, answers and snapshots deleted, submitted ones included; no text of the deleted document remains in any attempt table | D5-5, ISO-03 |
-| G5-LIF-05 | `DELETE /quizzes/{id}`; then delete the course of another quiz with attempts | All attempts, answers and snapshots of those quizzes gone; other quizzes' attempts untouched | D5-5, ISO-03, FR-CRS-03 |
-| G5-LIF-06 | A source document is marked `deleting` (purge not finished) while A submits | 409 `quiz_not_ready`; no snapshot written; the purge then removes the attempt | ISO-03, RET-05 |
-| G5-LIF-07 | Any of the deletions above | The usage ledger is unchanged (no refund, no new row) | UPL-16 |
-
-### 2.7 Limits and input validation
-
-| ID | Test case | Expected result | Rules |
-|---|---|---|---|
-| G5-ABU-01 | Exceed each M5 limit: starts and retries (31 / hour), answer saves (601 / hour), submissions (31 / hour) | 429 with `Retry-After`; security event; another user unaffected | D5-9, 9a, SEC-09 |
-| G5-ABU-02 | Request bodies with `owner_id`, `user_id`, `quiz_id`, `course_id`, `score`, `correct`, `started_at`, `status` | 422; nothing changed (a client cannot set its own score, key or time) | OWN-08, I-15 |
-| G5-ABU-03 | `submit` and `retry-missed` with any body | 422 (they take none); nothing graded from client input | OWN-08 |
-| G5-ABU-04 | Oversized answer body | 413 / 422 before any write | HTTP-06 |
-| G5-ABU-05 | Attempt list with `limit` 0 or 101, negative `offset` | 422 | OWN-07 |
+*Removed in the simplified edition (no quizzes or attempts). The original rows G5-ATI, G5-KEY, G5-ATT, G5-GRD,
+G5-RTY, G5-LIF and G5-ABU are in the original repository's history.*
 
 ### 2.8 Security release verification (contract 10.7)
 
@@ -178,10 +105,10 @@ processed through the real M2 pipeline (sandbox), a ready single-source quiz, a 
 | G5-SEC-01 | Parse contract sections 10.1-10.6 and `docs/SECURITY_VERIFICATION.md` | Every contract row (I-, R-, A-, U-, P-, S-) is listed with at least one test; every listed test exists in the repository and is collected by the suites | 10.7 |
 | G5-SEC-02 | Route inventory from the app's OpenAPI | Every route except an explicit allowlist (`/health`, `register`, `login`, `refresh`, `logout`) answers a request without a token with the generic 401; a new route without auth fails the test | JWT-01, OWN-02 |
 | G5-SEC-03 | Every route with an id path parameter, enumerated from the app | A random UUID and a malformed id give the same 404 for an authenticated user; a route missing from the test's id map fails the test | OWN-04, I-14 |
-| G5-SEC-04 | Every route with an id path parameter, called by B with A's ids from the full fixture (course, document, conversation, summary, quiz, attempt, question) | Same 404 and a security event for each; a route missing from the map fails the test | ISO-01, OWN-03, I-01..I-13 |
+| G5-SEC-04 | Every route with an id path parameter, called by B with A's ids from the full fixture (course, document, conversation, combined summary) | Same 404 and a security event for each; a route missing from the map fails the test | ISO-01, OWN-03, I-01..I-13 |
 | G5-SEC-05 | Every route's response (success and error) | Security headers present; `Cache-Control: no-store` on user data; errors are RFC 7807 bodies without traces | HTTP-03, HTTP-04, S-07, S-08 |
 | G5-SEC-06 | Every request-body model, enumerated from the app | Rejects unknown fields (422) | OWN-08, I-15 |
-| G5-SEC-07 | Every response schema in the OpenAPI document | Fields named like `correct*`, `answer_key`, `rationale*`, `evidence` appear only in the attempt results schema | ISO-04 |
+| G5-SEC-07 | Every response schema in the OpenAPI document | No field named like `correct*`, `answer_key`, `rationale*`, `evidence` appears in any schema (the simplified edition has no answer keys) | ISO-04 |
 | G5-SEC-08 | OWASP Top 10 (2021) and OWASP Top 10 for LLM Applications (2025) checklist in `docs/SECURITY_VERIFICATION.md` | Every item is `pass` with evidence (rule ids, tests), `residual` with a finding id that exists in contract Appendix D, or `n/a` with a reason; no item is `open` | NFR-SEC-06, 10.7 |
 
 ### 2.9 End-to-end slice
@@ -191,11 +118,11 @@ over a mocked transport) and a fresh database and storage.
 
 | ID | Test case | Expected result | Rules / requirements |
 |---|---|---|---|
-| G5-E2E-01 | A: register, log in, create a course, upload a PDF and a PPTX, wait for `ready`, ask a cited question, generate a summary and a quiz, take the quiz, submit, read results, retry the missed questions, submit the retry, refresh the token, log out | Every step returns its documented status; citations in chat, summary and results point at A's documents; the logged-out refresh token is rejected | FR-UPL, FR-CHT, FR-SUM, FR-QZ, FR-EXM-05..10 |
+| G5-E2E-01 | A: register, log in, create a course, upload a PDF and a PPTX, wait for `ready`, ask a cited question, generate a document summary and a combined summary, refresh the token, log out | Every step returns its documented status; citations in chat and summaries point at A's documents; the logged-out refresh token is rejected | FR-UPL, FR-CHT, FR-SUM |
 | G5-E2E-02 | B runs the same flow at the same time with the **same PDF bytes**; every response body of both users is recorded | No response to B contains an id or document text of A's, and the reverse | ISO-06, ISO-08, R-03 |
-| G5-E2E-03 | Then A deletes one document, then the course | T-1..T-3 and D5-5 effects; after the course deletion no row, vector, parent or file of A's course remains in any store; A's ledger rows remain; B's data untouched | ISO-03, UPL-16, FR-CRS-03 |
-| G5-E2E-04 | The app is restarted mid-flow: an ingestion job, a quiz generation job and an attempt in progress | The jobs are recovered and finish; the attempt resumes with its saved answers | NFR-REL, FR-EXM-05 |
-| G5-E2E-05 | No model provider configured | Chat answers `refused` / `llm_unavailable` (M3); summary and quiz generation return 503 `llm_unavailable`; stored summaries and quizzes are readable; taking, submitting and reading results of an existing quiz work | NFR-AVL-03, D-4 (M4) |
+| G5-E2E-03 | Then A deletes one document, then the course | T-1 effects (its summary and the combined summary using it are deleted); after the course deletion no row, vector, parent or file of A's course remains in any store; A's ledger rows remain; B's data untouched | ISO-03, UPL-16, FR-CRS-03 |
+| G5-E2E-04 | The app is restarted mid-flow: an ingestion job and a summary generation job in progress | The jobs are recovered and finish; the summary is ready with citations | NFR-REL |
+| G5-E2E-05 | No model provider configured | Chat answers `refused` / `llm_unavailable` (M3); summary and combined-summary generation return 503 `llm_unavailable`; stored summaries and chat history stay readable | NFR-AVL-03, D-4 (M4) |
 
 ### 2.10 Evidence (local, 2026-11-25)
 

@@ -1,5 +1,7 @@
 # IntelliStudy: Project Timeline
 
+> **Simplified edition (2026-12-11).** This repository now keeps only *Ask your materials* (grounded chat with citations) and *Summaries*, with the accounts, courses, upload, processing and indexing they need. Quiz generation and taking, attempts and grading, topics, mastery and personalized practice were removed (code, routes, screens, tests; tables dropped by migration `0012_remove_quiz_mastery`). This document is kept as a record: where it describes those features, it describes the original full edition. Current state: [`README.md`](../README.md).
+
 **For:** graduation-project reviewers. Dates come from the repository history, the CI runs and
 [`project_context.md`](project_context.md) (changelog). Status as of 2026-11-25.
 
@@ -74,7 +76,7 @@ green. Production hardening deferred to [`PRODUCTION_FUTURE_WORK.md`](PRODUCTION
 | **P1** public readiness | privacy notice and recorded consent for the AI provider, account deletion | before any non-team user |
 | **M6** quality | repair split words in PDFs at ingestion, better quiz yield, question flagging | team decision |
 | **Sprint 2** mastery data model | topic taxonomy, mastery events and scores, confidence, endpoints, migrations | - |
-| **Sprint 3** adaptive learning UX | mastery dashboard, weak-topic cards, personalized practice quizzes, progress | after Sprint 2 and acceptance of [T-7](TEAM_DECISION_T-7.md) (proposed) |
+| **Sprint 3** adaptive learning UX | mastery dashboard, weak-topic cards, personalized practice quizzes, progress | after Sprint 2 and acceptance of T-7 (`TEAM_DECISION_T-7.md`, removed in the simplified edition) (proposed) |
 | **Sprint 4** audio MVP | audio upload, transcription with timestamps, indexing, audio citations | - |
 
 Details and owners: [`RELEASE_READINESS_PLAN.md`](RELEASE_READINESS_PLAN.md); production hardening after Sprint 1:

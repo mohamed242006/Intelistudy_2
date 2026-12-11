@@ -1,5 +1,7 @@
 # DESIGN_SPEC.md — IntelliStudy Web App
 
+> **Simplified edition (2026-12-11).** This repository now keeps only *Ask your materials* (grounded chat with citations) and *Summaries*, with the accounts, courses, upload, processing and indexing they need. Quiz generation and taking, attempts and grading, topics, mastery and personalized practice were removed (code, routes, screens, tests; tables dropped by migration `0012_remove_quiz_mastery`). This document is kept as a record: where it describes those features, it describes the original full edition. Current state: [`README.md`](../README.md).
+
 > **Source:** Figma file "IntelliStudy – Web App (Copy)" · file key `BgsDyU2RAXD4qT3M5ep3Dr`
 > **Extracted:** 2026-11-26 via the Figma MCP server (read-only)
 > **Spec version:** 2.0 (complete: Figma-extracted values + [Inferred] completion; see §0.1 and §18)

@@ -1,5 +1,5 @@
 """LLM provider abstraction. Every provider satisfies ``ai.answering.llm.LLMClient``, so ``AnswerService`` (and the
-summary and quiz services later) work with any of them unchanged."""
+summary services later) work with any of them unchanged."""
 
 from backend.app.providers.base import LLMProvider, ProviderCapabilities
 from backend.app.providers.factory import build_provider

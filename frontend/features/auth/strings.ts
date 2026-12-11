@@ -1,15 +1,15 @@
 /**
  * Auth copy. FIGMA = exact strings from docs/DESIGN_SPEC_NEW.md §3.1 (v2.0), earlier docs/figma_ui_context.md §8.1.4.
- * The spec's third trust point ("Quizzes focus on the topics you find hardest") describes personalisation this app does
- * not have, so it is replaced by a true statement about the existing "Retry wrong answers" flow.
+ * The spec's third trust point ("Quizzes focus on the topics you find hardest") describes features this simplified edition
+ * does not have, so it is replaced by a true statement about the existing summaries.
  * BACKEND = sentences written by the backend (backend/app/services/auth.py, core/passwords.py).
  * PROVISIONAL = copy Figma does not provide (form-level errors); listed for approval (docs/F0A_GATE.md section 2).
  */
 
 export const FIGMA = {
   brandHeadline: "Study smarter from your own lectures.",
-  brandSubcopy: "Upload your course files and get summaries, answers and quizzes that cite the exact page they came from.",
-  trustPoints: ["Every answer cites your materials", "Your files stay private to your account", "Retry the quiz questions you missed"],
+  brandSubcopy: "Upload your course files and get summaries and answers that cite the exact page they came from.",
+  trustPoints: ["Every answer cites your materials", "Your files stay private to your account", "Summaries cite the pages they come from"],
   tabSignIn: "Sign in",
   tabCreateAccount: "Create account",
   signInTitle: "Welcome back",

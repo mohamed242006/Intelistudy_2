@@ -1,5 +1,7 @@
 # IntelliStudy Backend: Executive Security Summary
 
+> **Simplified edition (2026-12-11).** This repository now keeps only *Ask your materials* (grounded chat with citations) and *Summaries*, with the accounts, courses, upload, processing and indexing they need. Quiz generation and taking, attempts and grading, topics, mastery and personalized practice were removed (code, routes, screens, tests; tables dropped by migration `0012_remove_quiz_mastery`). This document is kept as a record: where it describes those features, it describes the original full edition. Current state: [`README.md`](../README.md).
+
 **Date:** 2026-11-25. **Scope:** the backend vertical slice (accounts, courses, document upload and processing, grounded
 chat, summaries, quiz generation, quiz taking), milestones M0-M5. **Evidence:** CI run #9 on commit `d990509`, all
 jobs green. Full record: [`SECURITY_VERIFICATION.md`](SECURITY_VERIFICATION.md). Rules:

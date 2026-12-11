@@ -4,8 +4,8 @@ import { signIn } from "./support";
 
 /**
  * Sprint 1 (S1-09, S1-01..S1-04): the enforced Content Security Policy and the /api/v1 proxy in a real browser, against
- * the isolated backend. Runs after quiz.spec.ts (alphabetical order, one worker) and reuses the courses that
- * grounded.spec.ts and quiz.spec.ts created (Bob's). Every other spec also runs under this CSP; this one fails on any
+ * the isolated backend. Runs after grounded.spec.ts (alphabetical order, one worker) and reuses the course that
+ * grounded.spec.ts created (Bob's). Every other spec also runs under this CSP; this one fails on any
  * violation while touring the critical pages, and proves that an injected script without the nonce does not run.
  */
 test.describe.configure({ mode: "serial" });
@@ -71,11 +71,11 @@ test("SEC-E2E-02 injected markup cannot run script: inline handlers, javascript:
   violations.length = 0;
 });
 
-test("SEC-E2E-03 no CSP violation on the critical pages: dashboard, workspace, upload, chat, summary, quizzes, review", async ({ page }) => {
+test("SEC-E2E-03 no CSP violation on the critical pages: dashboard, workspace, upload, chat, summary", async ({ page }) => {
   test.setTimeout(180_000);
   violations.length = 0;
   watch(page);
-  await signIn(page, BOB.email); // grounded.spec.ts and quiz.spec.ts created these courses as Bob
+  await signIn(page, BOB.email); // grounded.spec.ts created this course as Bob
   await page.getByRole("link", { name: /Grounded study/ }).first().click();
   await expect(page.getByRole("heading", { level: 1, name: "Grounded study" })).toBeVisible();
   const workspace = page.url();
@@ -96,14 +96,7 @@ test("SEC-E2E-03 no CSP violation on the critical pages: dashboard, workspace, u
   await expect(page).toHaveURL(/\/summary$/);
   await expect(page.getByText(/Every statement links to the page it came from/)).toBeVisible({ timeout: 60_000 });
   await page.getByRole("link", { name: "Dashboard", exact: true }).filter({ visible: true }).click();
-  await page.getByRole("link", { name: /Quiz practice/ }).first().click();
-  await page.locator('a[href*="/quizzes/"]').first().click();
-  await expect(page).toHaveURL(/\/quizzes\/[0-9a-f-]{36}$/);
-  const review = page.locator('a[href*="/review"]').first();
-  if (await review.count()) {
-    await review.click();
-    await expect(page).toHaveURL(/\/review$/);
-  }
+  await expect(page.getByRole("link", { name: /Grounded study/ }).first()).toBeVisible();
   expect(violations, "CSP violations on the critical pages").toEqual([]);
 });
 
