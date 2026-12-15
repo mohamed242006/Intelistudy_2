@@ -1,0 +1,8 @@
+# Backend build context: send only what backend/Dockerfile copies
+*
+!requirements.lock.txt
+!ai/
+!backend/
+**/__pycache__
+**/*.pyc
+**/.pytest_cache

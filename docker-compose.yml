@@ -1,0 +1,49 @@
+# Run IntelliStudy with Docker (Windows, macOS or Linux): docker compose up --build, then open http://localhost:3000
+# Needs a .env next to this file (copy .env.example; set INTELLISTUDY_JWT_SECRET and INTELLISTUDY_DEEPSEEK_API_KEY).
+# Only the web app is published, on 127.0.0.1; the API is reachable from the frontend container alone.
+name: intellistudy
+
+services:
+  backend:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    env_file: .env
+    environment:
+      # inside the container: absolute paths on the data volume (these override the .env values)
+      INTELLISTUDY_DATABASE_URL: sqlite:////app/data/backend/intellistudy.sqlite3
+      INTELLISTUDY_DATA_DIR: /app/data/backend
+      INTELLISTUDY_STORAGE_ROOT: /app/data/backend/storage
+      # the Next.js server is the only proxy whose X-Forwarded-For is believed (per-IP login limits)
+      INTELLISTUDY_TRUSTED_PROXIES: 172.28.5.3
+    volumes:
+      - backend-data:/app/data/backend
+      - hf-cache:/app/hf-cache
+    networks:
+      app:
+        ipv4_address: 172.28.5.2
+    restart: unless-stopped
+
+  frontend:
+    build: ./frontend
+    environment:
+      INTELLISTUDY_API_ORIGIN: http://backend:8000
+    ports:
+      - "127.0.0.1:${INTELLISTUDY_WEB_PORT:-3000}:3000"
+    depends_on:
+      backend:
+        condition: service_healthy
+    networks:
+      app:
+        ipv4_address: 172.28.5.3
+    restart: unless-stopped
+
+volumes:
+  backend-data: # database, uploaded files, vector index (kept across restarts and rebuilds)
+  hf-cache: # embedding and reranker models, downloaded on first use
+
+networks:
+  app:
+    ipam:
+      config:
+        - subnet: 172.28.5.0/24

@@ -1,0 +1,8 @@
+# Frontend build context: dependencies and build output are recreated inside the image; secrets never enter it
+node_modules
+.next
+.env*
+test-results
+playwright-report
+coverage
+Dockerfile
